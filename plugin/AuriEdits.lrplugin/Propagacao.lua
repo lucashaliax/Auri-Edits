@@ -1,0 +1,254 @@
+--[[
+Propagacao.lua: aplica em cada foto a edição da âncora (rótulo azul) mais parecida.
+
+1. Junta as fotos do casamento e as âncoras azuis entre elas.
+2. Grava um arquivo de trabalho e chama o motor, que decide os ajustes.
+3. Aplica os ajustes, marca amarelo/vermelho o que merece revisão e monta a coleção de revisão.
+]]
+
+local LrApplication = import 'LrApplication'
+local LrTasks = import 'LrTasks'
+local LrDialogs = import 'LrDialogs'
+local LrProgressScope = import 'LrProgressScope'
+local LrPathUtils = import 'LrPathUtils'
+local LrFileUtils = import 'LrFileUtils'
+local LrFunctionContext = import 'LrFunctionContext'
+local LrBinding = import 'LrBinding'
+local LrView = import 'LrView'
+local LrPrefs = import 'LrPrefs'
+local LrDate = import 'LrDate'
+
+local Json = require 'Json'
+local Engine = require 'Engine'
+local Comum = require 'Comum'
+
+local TITULO = 'Auri Edits'
+local COLECAO_REVISAO = Comum.COLECAO_REVISAO
+local prefs = LrPrefs.prefsForPlugin()
+if prefs.ajustarExposicao == nil then prefs.ajustarExposicao = true end
+if prefs.calibrarCameras == nil then prefs.calibrarCameras = true end
+if prefs.criarColecao == nil then prefs.criarColecao = true end
+
+-- Ajustes que versões antigas do Lightroom podem recusar; tirados se der erro.
+local opcionais = { 'Glow', 'GlowDirection', 'GlowDirectionalSoftness', 'GlowRange',
+  'GlowSpread', 'GlowStyle', 'GlowWarmth' }
+
+local plural = Comum.plural
+
+-- Janela de confirmação -------------------------------------------------------
+
+local function confirmar(resumo)
+  return LrFunctionContext.callWithContext('auriConfirmar', function(context)
+    local f = LrView.osFactory()
+    local p = LrBinding.makePropertyTable(context)
+    p.ajustarExposicao = prefs.ajustarExposicao
+    p.calibrarCameras = prefs.calibrarCameras
+    p.criarColecao = prefs.criarColecao
+
+    local linhasCamera = {}
+    for _, c in ipairs(resumo.cameras) do
+      linhasCamera[#linhasCamera + 1] = f:row {
+        f:static_text { title = c.modelo, width_in_chars = 18 },
+        f:static_text { title = plural(c.fotos, 'foto', 'fotos'), width_in_chars = 10 },
+        f:static_text { title = plural(c.ancoras, 'âncora', 'âncoras'),
+          text_color = (c.ancoras == 0) and import 'LrColor'(0.75, 0.2, 0.1) or nil },
+      }
+    end
+
+    local contents = f:column {
+      bind_to_object = p,
+      spacing = f:control_spacing(),
+      fill_horizontal = 1,
+      f:static_text {
+        title = 'Propagar edições',
+        font = '<system/bold>',
+      },
+      f:static_text {
+        title = string.format('%s recebem a edição da âncora mais parecida. As %s azuis não são alteradas.',
+          plural(resumo.alvos, 'foto', 'fotos'), plural(resumo.ancoras, 'âncora', 'âncoras')),
+        width_in_chars = 52, height_in_lines = 2,
+      },
+      f:group_box {
+        title = 'Câmeras',
+        fill_horizontal = 1,
+        f:column(linhasCamera),
+      },
+      f:group_box {
+        title = 'Opções',
+        fill_horizontal = 1,
+        f:checkbox { title = 'Compensar a exposição foto a foto (desmarcado: igual à da âncora)', value = LrView.bind 'ajustarExposicao' },
+        f:checkbox { title = 'Corrigir a cor entre câmeras (calibração da R8 e da 6D)', value = LrView.bind 'calibrarCameras' },
+        f:checkbox { title = 'Montar a coleção “' .. COLECAO_REVISAO .. '” com as fotos para revisar',
+          value = LrView.bind 'criarColecao' },
+      },
+      f:static_text {
+        title = 'Amarelo = vale uma olhada · Vermelho = revisar. Dá para desfazer pelo Histórico de cada foto.',
+        size = 'small',
+        text_color = import 'LrColor'(0.45, 0.45, 0.45),
+      },
+    }
+
+    local r = LrDialogs.presentModalDialog {
+      title = TITULO,
+      contents = contents,
+      actionVerb = 'Propagar',
+      cancelVerb = 'Cancelar',
+    }
+    if r ~= 'ok' then return nil end
+    prefs.ajustarExposicao = p.ajustarExposicao
+    prefs.calibrarCameras = p.calibrarCameras
+    prefs.criarColecao = p.criarColecao
+    return { ajustarExposicao = p.ajustarExposicao, calibrarCameras = p.calibrarCameras, criarColecao = p.criarColecao }
+  end)
+end
+
+-- Execução --------------------------------------------------------------------
+
+local Propagacao = {}
+
+-- fotos: lista de LrPhoto (as fotos do casamento). Mostra a confirmação, aplica e mostra o resumo.
+function Propagacao.run(catalog, fotos)
+  if #fotos == 0 then
+    LrDialogs.message('Nenhuma foto selecionada', 'Selecione as fotos do casamento na Biblioteca e tente de novo.', 'info')
+    return
+  end
+  if not Engine.path() then
+    LrDialogs.message('O motor do Auri Edits não foi encontrado.', Comum.motorAusente(), 'critical')
+    return
+  end
+
+  -- 1. Junta os dados das fotos.
+  local progresso = LrProgressScope { title = 'Auri Edits: lendo o catálogo' }
+  local lista, porId, n = Comum.coletar(catalog, fotos, { ajustes = true, balanco = true }, progresso)
+  progresso:done()
+  local job = { version = 1, catalog = catalog:getPath(), photos = lista, options = {} }
+  local ancoras, alvos = n.ancoras, n.alvos
+  local cameras, ordemCam = {}, {}
+  for _, item in ipairs(lista) do
+    local modelo = item.cameraModel or 'Desconhecida'
+    if not cameras[modelo] then cameras[modelo] = { modelo = modelo, fotos = 0, ancoras = 0 }; ordemCam[#ordemCam + 1] = modelo end
+    cameras[modelo].fotos = cameras[modelo].fotos + 1
+    if item.isAnchor then cameras[modelo].ancoras = cameras[modelo].ancoras + 1 end
+  end
+
+  if ancoras == 0 then
+    LrDialogs.message('Nenhuma âncora entre as fotos selecionadas.',
+      'Edite algumas fotos de cada momento e marque-as com o rótulo azul. Depois selecione todas as fotos do casamento e rode de novo.', 'info')
+    return
+  end
+  if alvos == 0 then
+    LrDialogs.message('Só há âncoras na seleção', 'Todas as fotos selecionadas têm rótulo azul. Selecione também as fotos que devem receber a edição.', 'info')
+    return
+  end
+
+  local resumo = { alvos = alvos, ancoras = ancoras, cameras = {} }
+  table.sort(ordemCam)
+  for _, m in ipairs(ordemCam) do resumo.cameras[#resumo.cameras + 1] = cameras[m] end
+  local opcoes = confirmar(resumo)
+  if not opcoes then return end
+  job.options = { adjustExposure = opcoes.ajustarExposicao, applyCameraCalibration = opcoes.calibrarCameras }
+
+  -- 2. Chama o motor.
+  local pasta = Comum.pastaTemporaria('auri-edits')
+  progresso = LrProgressScope { title = 'Auri Edits: analisando ' .. plural(#job.photos, 'foto', 'fotos') }
+  progresso:setIndeterminate()
+  local resultado, erroMotor = Comum.rodarMotor('propagate', job, pasta, { '--extra-cache', Comum.seedDir() })
+  progresso:done()
+  if not resultado then
+    LrDialogs.message('O motor não conseguiu terminar a análise.', tostring(erroMotor), 'critical')
+    return
+  end
+
+  -- 3. Aplica.
+  local lista = resultado.results or {}
+  progresso = LrProgressScope { title = 'Auri Edits: aplicando edições' }
+  local aplicadas, falhas, primeiroErro, semOpcionais = 0, 0, nil, false
+  local revisar = {}
+
+  local function aplica(item, alvo, s)
+    return LrTasks.pcall(function()
+      catalog:withWriteAccessDo('Auri Edits: edição de ' .. (item.anchorName or 'âncora'), function()
+        alvo.photo:applyDevelopSettings(s)
+        local atual = alvo.label
+        if item.confidence == 'baixa' then
+          alvo.photo:setRawMetadata('colorNameForLabel', 'red')
+        elseif item.confidence == 'media' then
+          alvo.photo:setRawMetadata('colorNameForLabel', 'yellow')
+        elseif atual == 'red' or atual == 'yellow' then
+          -- confiança alta: limpa o amarelo/vermelho de uma rodada anterior
+          alvo.photo:setRawMetadata('label', '')
+        end
+      end, { timeout = 60 })
+    end)
+  end
+
+  for j, item in ipairs(lista) do
+    if progresso:isCanceled() then break end
+    local alvo = porId[item.id]
+    if alvo and alvo.label ~= 'blue' then
+      local s = item.settings or {}
+      if semOpcionais then for _, k in ipairs(opcionais) do s[k] = nil end end
+      local okApl, err = aplica(item, alvo, s)
+      if not okApl and not semOpcionais then
+        primeiroErro = primeiroErro or tostring(err)
+        semOpcionais = true
+        for _, k in ipairs(opcionais) do s[k] = nil end
+        okApl, err = aplica(item, alvo, s)
+      end
+      if okApl then
+        aplicadas = aplicadas + 1
+        if item.confidence ~= 'alta' then revisar[#revisar + 1] = alvo.photo end
+      else
+        falhas = falhas + 1
+        primeiroErro = primeiroErro or tostring(err)
+        if falhas >= 5 and aplicadas == 0 then break end
+      end
+    end
+    progresso:setPortionComplete(j, #lista)
+  end
+  progresso:done()
+
+  -- Coleção de revisão
+  if opcoes.criarColecao and #revisar > 0 then
+    LrTasks.pcall(function()
+      catalog:withWriteAccessDo('Auri Edits: coleção de revisão', function()
+        local col = catalog:createCollection(COLECAO_REVISAO, nil, true)
+        col:removeAllPhotos()
+        col:addPhotos(revisar)
+      end, { timeout = 30 })
+    end)
+  end
+
+  -- 4. Resumo
+  local st = resultado.stats or {}
+  local linhas = {
+    string.format('%s editadas em %.0f segundos.', plural(aplicadas, 'foto', 'fotos'), st.seconds or 0),
+    string.format('Alta confiança: %d · Amarelas: %d · Vermelhas: %d', st.alta or 0, st.media or 0, st.baixa or 0),
+    string.format('%s de %d usadas.', plural(st.anchorsUsed or 0, 'âncora', 'âncoras'), st.anchors or 0),
+  }
+  if (st.calibrated or 0) > 0 then
+    linhas[#linhas + 1] = string.format('Calibração de câmera aplicada em %s.', plural(st.calibrated, 'foto', 'fotos'))
+  end
+  if (st.blackAndWhiteAnchors or 0) > 0 then
+    linhas[#linhas + 1] = string.format('%s em preto e branco não serviram de base para fotos coloridas.',
+      plural(st.blackAndWhiteAnchors, 'âncora', 'âncoras'))
+  end
+  if (st.measuredByCamera or 0) > 0 and (st.measuredByLightroom or 0) == 0 then
+    linhas[#linhas + 1] = 'Dica: rode "Analisar fotos" logo depois da seleção, antes de editar as âncoras. A medição fica bem mais precisa.'
+  end
+  for _, w in ipairs(resultado.warnings or {}) do linhas[#linhas + 1] = '⚠ ' .. w end
+  local erros = resultado.errors or {}
+  if #erros > 0 then
+    linhas[#linhas + 1] = string.format('%s não puderam ser lidas (ex.: %s: %s).', plural(#erros, 'foto', 'fotos'),
+      erros[1].name or '?', erros[1].message or '')
+  end
+  if falhas > 0 then
+    linhas[#linhas + 1] = string.format('Falhou ao aplicar em %s. Erro: %s', plural(falhas, 'foto', 'fotos'), tostring(primeiroErro))
+  end
+  if opcoes.criarColecao and #revisar > 0 then
+    linhas[#linhas + 1] = 'As fotos para revisar estão na coleção “' .. COLECAO_REVISAO .. '”.'
+  end
+  LrDialogs.message('Auri Edits: pronto', table.concat(linhas, '\n'), 'info')
+end
+
+return Propagacao

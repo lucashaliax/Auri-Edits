@@ -1,0 +1,150 @@
+--[[
+Comum.lua: funções usadas por todos os passos do Auri Edits.
+]]
+local LrApplication = import 'LrApplication'
+local LrTasks = import 'LrTasks'
+local LrPathUtils = import 'LrPathUtils'
+local LrFileUtils = import 'LrFileUtils'
+local LrDate = import 'LrDate'
+
+local Json = require 'Json'
+local Engine = require 'Engine'
+
+local Comum = {}
+
+Comum.COLECAO_SUGERIDAS = 'Auri Edits · Editar estas'
+Comum.COLECAO_REVISAO = 'Auri Edits · Revisar'
+
+function Comum.plural(n, um, varios) return tostring(n) .. ' ' .. (n == 1 and um or varios) end
+
+function Comum.ehAzul(raw, fmt)
+  local rotulo = string.lower(tostring((fmt or {}).label or ''))
+  return ((raw or {}).colorNameForLabel == 'blue') or rotulo == 'azul' or rotulo == 'blue'
+end
+
+-- Fotos do casamento: todas as fotos das pastas onde estão as fotos selecionadas
+-- (ou da tira de filme). Assim o painel funciona mesmo de dentro das coleções do plugin.
+function Comum.fotosDoCasamento(catalog)
+  local alvo = catalog:getTargetPhotos()
+  if #alvo == 0 then return {}, {} end
+  local raw = catalog:batchGetRawMetadata(alvo, { 'path' })
+  local pastas, ordem = {}, {}
+  for _, photo in ipairs(alvo) do
+    local p = (raw[photo] or {}).path
+    if p then
+      local dir = LrPathUtils.parent(p)
+      if dir and not pastas[dir] then pastas[dir] = true; ordem[#ordem + 1] = dir end
+    end
+  end
+  local fotos, vistas, nomes = {}, {}, {}
+  for _, dir in ipairs(ordem) do
+    local ok, pasta = LrTasks.pcall(function() return catalog:getFolderByPath(dir) end)
+    if ok and pasta then
+      nomes[#nomes + 1] = pasta:getName()
+      for _, photo in ipairs(pasta:getPhotos(false) or {}) do
+        if not vistas[photo.localIdentifier] then vistas[photo.localIdentifier] = true; fotos[#fotos + 1] = photo end
+      end
+    end
+  end
+  if #fotos == 0 then return alvo, {} end
+  return fotos, nomes
+end
+
+-- Metadados formatados com o número de série da câmera, quando o Lightroom tiver esse campo.
+function Comum.formatados(catalog, fotos, chaves)
+  local comSerie = { 'cameraSerialNumber' }
+  for _, k in ipairs(chaves) do comSerie[#comSerie + 1] = k end
+  local ok, fmt = LrTasks.pcall(function() return catalog:batchGetFormattedMetadata(fotos, comSerie) end)
+  if ok and fmt then return fmt end
+  return catalog:batchGetFormattedMetadata(fotos, chaves)
+end
+
+-- Lê do catálogo o que o motor precisa de cada foto.
+-- opcoes.ajustes: manda os ajustes das âncoras; opcoes.balanco: manda o balanço de branco de todas.
+function Comum.coletar(catalog, fotos, opcoes, progresso)
+  opcoes = opcoes or {}
+  local raw = catalog:batchGetRawMetadata(fotos, { 'path', 'colorNameForLabel', 'isVirtualCopy', 'fileFormat', 'dateTimeOriginal' })
+  local fmt = Comum.formatados(catalog, fotos, { 'fileName', 'cameraModel', 'label' })
+  local lista, porId = {}, {}
+  local n = { ancoras = 0, alvos = 0, ignoradas = 0 }
+  for i, photo in ipairs(fotos) do
+    local r, m = raw[photo] or {}, fmt[photo] or {}
+    if r.fileFormat == 'VIDEO' or r.isVirtualCopy or not r.path then
+      n.ignoradas = n.ignoradas + 1
+    else
+      local id = tostring(photo.localIdentifier)
+      local azul = Comum.ehAzul(r, m)
+      local item = {
+        id = id, path = r.path, name = m.fileName, isAnchor = azul,
+        -- horário e câmera como o Lightroom mostra (com correções de relógio feitas no catálogo)
+        captureTime = tonumber(r.dateTimeOriginal), cameraModel = m.cameraModel,
+        cameraSerial = m.cameraSerialNumber and tostring(m.cameraSerialNumber) or nil,
+      }
+      if opcoes.balanco or (opcoes.ajustes and azul) then
+        local dev = photo:getDevelopSettings() or {}
+        item.whiteBalance = dev.WhiteBalance
+        item.temperature = tonumber(dev.Temperature)
+        item.tint = tonumber(dev.Tint)
+        if opcoes.ajustes and azul then item.settings = Comum.ajustesSimples(dev) end
+      end
+      lista[#lista + 1] = item
+      porId[id] = { photo = photo, label = azul and 'blue' or r.colorNameForLabel, item = item }
+      if azul then n.ancoras = n.ancoras + 1 else n.alvos = n.alvos + 1 end
+    end
+    if i % 100 == 0 then
+      if progresso then progresso:setPortionComplete(i, #fotos) end
+      LrTasks.yield()
+    end
+  end
+  return lista, porId, n
+end
+
+-- Só valores simples e curvas; o resto (máscaras, retoques) não interessa ao motor.
+function Comum.ajustesSimples(s)
+  local out = {}
+  for k, v in pairs(s or {}) do
+    local t = type(v)
+    if t == 'number' or t == 'string' or t == 'boolean' then
+      out[k] = v
+    elseif t == 'table' and #v > 0 then
+      local soNumeros = true
+      for _, x in ipairs(v) do if type(x) ~= 'number' then soNumeros = false; break end end
+      if soNumeros then out[k] = v end
+    end
+  end
+  return out
+end
+
+function Comum.pastaTemporaria(prefixo)
+  local pasta = LrPathUtils.child(LrPathUtils.getStandardFilePath('temp'),
+    (prefixo or 'auri-edits') .. '-' .. tostring(math.floor(LrDate.currentTime() * 1000)))
+  LrFileUtils.createAllDirectories(pasta)
+  return pasta
+end
+
+-- Grava o trabalho, roda o motor e lê a resposta. Devolve (resultado, erro).
+function Comum.rodarMotor(comando, job, pasta, extras)
+  local jobPath = LrPathUtils.child(pasta, comando .. '-job.json')
+  local outPath = LrPathUtils.child(pasta, comando .. '-result.json')
+  local fh = io.open(jobPath, 'w')
+  if not fh then return nil, 'Não consegui gravar o arquivo de trabalho em ' .. pasta end
+  fh:write(Json.encode(job))
+  fh:close()
+  local args = { comando, '--job', jobPath, '--out', outPath }
+  for _, a in ipairs(extras or {}) do args[#args + 1] = a end
+  local ok, log = Engine.run(args, LrPathUtils.child(pasta, comando .. '.log'))
+  if not ok or LrFileUtils.exists(outPath) ~= 'file' then return nil, (log or ''):sub(1, 600) end
+  local res, erro = Json.decode(LrFileUtils.readFile(outPath) or '')
+  if not res then return nil, 'Resposta do motor ilegível: ' .. tostring(erro) end
+  return res
+end
+
+function Comum.seedDir() return LrPathUtils.child(_PLUGIN.path, 'seed') end
+
+function Comum.motorAusente()
+  return 'Instale o app Auri Edits na pasta Aplicativos, ou coloque o programa auri-engine na pasta "bin" dentro do plugin.'
+end
+
+function Comum.catalogo() return LrApplication.activeCatalog() end
+
+return Comum

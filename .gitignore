@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+plugin/AuriEdits.lrplugin/bin/
+Compilado/
+compilacao.log
+app/.build/
