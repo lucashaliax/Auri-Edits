@@ -53,7 +53,8 @@ public struct CameraCalibration: Codable, Equatable {
         values = v; notes = newNotes; updated = date
     }
 
-    public var isNeutral: Bool { isReference || !enabled || (temperatureScale == 1 && tintOffset == 0 && adjustments.values.allSatisfy { $0 == 0 }) }
+    /// Desde a v0.4.1 só o painel Calibração conta (temperatura e tint não são mais aplicados).
+    public var isNeutral: Bool { isReference || !enabled || adjustments.values.allSatisfy { $0 == 0 } }
 }
 
 /// Os números de uma calibração: temperatura, tint e painel Calibração do Lightroom.
@@ -88,7 +89,9 @@ public struct CalibrationVersion: Codable, Equatable {
 }
 
 public struct CameraLibrary: Codable, Equatable {
-    public var version: Int = 1
+    /// 2 = v0.4.1: calibração só pelo painel Calibração, sem temperatura e tint.
+    public static let currentVersion = 2
+    public var version: Int = CameraLibrary.currentVersion
     public var cameras: [CameraCalibration]
 
     public init(cameras: [CameraCalibration]) { self.cameras = cameras }
@@ -100,13 +103,27 @@ public struct CameraLibrary: Codable, Equatable {
 
     public var referenceModel: String? { cameras.first { $0.isReference }?.model }
 
+    /// Biblioteca antiga (v1) com temperatura/tint: zera os dois e guarda a versão antiga no histórico.
+    /// Devolve true se mudou algo.
+    @discardableResult
+    public mutating func migrateToPanelOnly(date: String) -> Bool {
+        guard version < CameraLibrary.currentVersion else { return false }
+        for i in cameras.indices where cameras[i].temperatureScale != 1 || cameras[i].tintOffset != 0 {
+            var v = cameras[i].values
+            v.temperatureScale = 1; v.tintOffset = 0
+            cameras[i].replaceValues(with: v, notes: cameras[i].notes + " · v0.4.1: sem temperatura e tint", date: date)
+        }
+        version = CameraLibrary.currentVersion
+        return true
+    }
+
     /// Valores aprovados no casamento teste (dez/2026).
     public static let defaults = CameraLibrary(cameras: [
         CameraCalibration(model: "Canon EOS R", isReference: true, notes: "Câmera de referência", updated: "2026-12-18"),
-        CameraCalibration(model: "Canon EOS R8", temperatureScale: 0.97, tintOffset: -7,
+        CameraCalibration(model: "Canon EOS R8",
                           adjustments: ["RedHue": 2, "RedSaturation": -3],
                           notes: "Pares EOSR0896/IMG_7458 e EOSR0915/IMG_7495", updated: "2026-12-18"),
-        CameraCalibration(model: "Canon EOS 6D", temperatureScale: 1.04, tintOffset: -3,
+        CameraCalibration(model: "Canon EOS 6D",
                           adjustments: ["RedHue": 5, "RedSaturation": -8],
                           notes: "v3, pares EOSR1242/IMG_0113, EOSR0935/IMG_0087, EOSR0971/IMG_0092", updated: "2026-12-18"),
     ])
@@ -115,7 +132,7 @@ public struct CameraLibrary: Codable, Equatable {
 /// Parâmetros do motor. Os padrões vêm do casamento teste.
 public struct EngineSettings: Codable, Equatable {
     /// Sobe quando os padrões mudam; arquivos antigos são trocados pelos padrões novos.
-    public static let currentVersion = 3
+    public static let currentVersion = 4
     public var version = EngineSettings.currentVersion
     // Distância entre fotos (quanto menor, mais parecidas)
     public var minuteWeight = 0.15
@@ -124,8 +141,8 @@ public struct EngineSettings: Codable, Equatable {
     public var colorWeight = 2.0
     public var brightnessWeight = 0.3
     public var flashPenalty = 2.0
-    /// Âncora de outra câmera só entra se não houver da mesma, e com esta penalidade.
-    public var otherCameraPenalty = 3.0
+    /// Âncora de outra câmera concorre com as da mesma câmera, com esta pequena penalidade.
+    public var otherCameraPenalty = 0.5
 
     // Confiança
     public var highConfidenceBelow = 2.0
@@ -181,8 +198,31 @@ public enum AuriPaths {
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("Auri Edits", isDirectory: true)
     }
-    public static var cameras: URL { supportDirectory.appendingPathComponent("cameras.json") }
-    public static var settings: URL { supportDirectory.appendingPathComponent("settings.json") }
+    /// Pasta que não pode se perder: calibração das câmeras e ajustes do motor.
+    /// O plugin passa a pasta "Calibração" ao lado dele (sincronizada no iCloud) em AURI_CONFIG_DIR.
+    /// Sem ela, fica junto com o cache (versões antigas).
+    public static var configDirectory: URL {
+        if let custom = ProcessInfo.processInfo.environment["AURI_CONFIG_DIR"], !custom.isEmpty {
+            return URL(fileURLWithPath: custom, isDirectory: true)
+        }
+        return supportDirectory
+    }
+    public static var cameras: URL { configDirectory.appendingPathComponent("cameras.json") }
+    public static var settings: URL { configDirectory.appendingPathComponent("settings.json") }
+    /// Onde ficavam até a v0.6.1 (copiados para a pasta Calibração na primeira vez).
+    static var legacyCameras: URL { supportDirectory.appendingPathComponent("cameras.json") }
+    static var legacySettings: URL { supportDirectory.appendingPathComponent("settings.json") }
+
+    /// Primeira vez com a pasta Calibração: copia a calibração e os ajustes que já existiam.
+    public static func migrateConfigIfNeeded() {
+        let fm = FileManager.default
+        guard configDirectory.standardizedFileURL != supportDirectory.standardizedFileURL else { return }
+        try? fm.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        for (old, new) in [(legacyCameras, cameras), (legacySettings, settings)]
+        where !fm.fileExists(atPath: new.path) && fm.fileExists(atPath: old.path) {
+            try? fm.copyItem(at: old, to: new)
+        }
+    }
     public static var asShotCache: URL { supportDirectory.appendingPathComponent("as-shot.json") }
     public static var history: URL { supportDirectory.appendingPathComponent("history", isDirectory: true) }
     /// Pares gerados pelo plugin para calibrar câmeras (uma pasta por modelo).
@@ -219,7 +259,12 @@ public enum Store {
 
     /// Lê a biblioteca; cria com os valores padrão na primeira vez.
     public static func cameraLibrary() -> CameraLibrary {
-        if let lib = load(CameraLibrary.self, from: AuriPaths.cameras) { return lib }
+        AuriPaths.migrateConfigIfNeeded()
+        if var lib = load(CameraLibrary.self, from: AuriPaths.cameras) {
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+            if lib.migrateToPanelOnly(date: f.string(from: Date())) { try? save(lib, to: AuriPaths.cameras) }
+            return lib
+        }
         try? save(CameraLibrary.defaults, to: AuriPaths.cameras)
         return .defaults
     }
@@ -231,6 +276,7 @@ public enum Store {
     }
 
     public static func engineSettings() -> EngineSettings {
+        AuriPaths.migrateConfigIfNeeded()
         if let s = load(EngineSettings.self, from: AuriPaths.settings), s.version >= EngineSettings.currentVersion { return s }
         try? save(EngineSettings(), to: AuriPaths.settings)
         return EngineSettings()

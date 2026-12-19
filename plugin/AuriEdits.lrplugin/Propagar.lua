@@ -1,5 +1,5 @@
 --[[
-Propagar.lua (menu): aplica as edições das âncoras azuis nas fotos do casamento.
+Propagar.lua (menu): aplica as edições das âncoras azuis nas fotos do projeto.
 ]]
 local LrTasks = import 'LrTasks'
 local LrDialogs = import 'LrDialogs'

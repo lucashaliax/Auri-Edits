@@ -24,7 +24,7 @@ end
 
 -- Fotos do casamento: todas as fotos das pastas onde estão as fotos selecionadas
 -- (ou da tira de filme). Assim o painel funciona mesmo de dentro das coleções do plugin.
-function Comum.fotosDoCasamento(catalog)
+function Comum.fotosDoProjeto(catalog)
   local alvo = catalog:getTargetPhotos()
   if #alvo == 0 then return {}, {} end
   local raw = catalog:batchGetRawMetadata(alvo, { 'path' })
@@ -139,10 +139,9 @@ function Comum.rodarMotor(comando, job, pasta, extras)
   return res
 end
 
-function Comum.seedDir() return LrPathUtils.child(_PLUGIN.path, 'seed') end
 
 function Comum.motorAusente()
-  return 'Instale o app Auri Edits na pasta Aplicativos, ou coloque o programa auri-engine na pasta "bin" dentro do plugin.'
+  return 'O programa auri-engine não está na pasta "bin" do plugin. Reinstale o AuriEdits.lrplugin a partir da pasta Compilado.'
 end
 
 function Comum.catalogo() return LrApplication.activeCatalog() end

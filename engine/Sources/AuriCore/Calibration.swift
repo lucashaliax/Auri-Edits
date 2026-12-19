@@ -5,9 +5,9 @@ import Foundation
 // O plugin escolhe pares de fotos tiradas quase no mesmo instante pela câmera de referência
 // (EOS R) e pela câmera nova, já editadas (âncoras ou propagadas), e exporta as duas como estão.
 // Aqui medimos a diferença de cor que sobra entre as duas renderizações e calculamos a correção
-// que vai por cima da edição: brancos → temperatura e tint; tons quentes (pele) → Primária Vermelha.
-// Conferido com os pares da 6D do casamento teste: dá temperatura ×1,05, tint -1, matiz +5,
-// saturação -11 (a v3 feita à mão foi ×1,04, -3, +5, -8).
+// que vai por cima da edição, só no painel Calibração: tons quentes (pele) → Primária Vermelha.
+// Os brancos são medidos só para informação: desde a v0.4.1 a calibração não mexe em temperatura
+// nem tint (na R8 o tint −7 deixava a cena verde). Pares da 6D: matiz +5, saturação -11.
 
 // MARK: - Cor (sRGB → Lab D65)
 
@@ -162,11 +162,10 @@ public struct PairMeasurement: Codable, Equatable {
 
     /// Valores que deixariam a câmera nova igual à referência, partindo dos valores aplicados no par.
     public func corrected(from applied: CalibrationValues) -> CalibrationValues {
+        // v0.4.1: brancos são só medidos (para informação). Temperatura e tint não são propostos:
+        // a calibração fica só no painel Calibração.
         var out = applied
-        if usableWhites {
-            out.temperatureScale = applied.temperatureScale * exp(-CalibrationSlopes.temperaturePerB * deltaB)
-            out.tintOffset = applied.tintOffset - CalibrationSlopes.tintPerA * deltaA
-        }
+        out.temperatureScale = 1; out.tintOffset = 0
         if usableWarm {
             let dh = max(-CalibrationSlopes.maxHueStep, min(CalibrationSlopes.maxHueStep, -deltaHue / CalibrationSlopes.huePerRedHue))
             let ds = max(-CalibrationSlopes.maxSaturationStep, min(CalibrationSlopes.maxSaturationStep,
@@ -215,27 +214,23 @@ public enum CalibrationEstimator {
         let w = ok.filter { $0.usableWhites }, k = ok.filter { $0.usableWarm }
         let each = ok.map { $0.corrected(from: applied) }
         var p = applied
-        if !w.isEmpty {
-            let ws = w.map { $0.corrected(from: applied) }
-            p.temperatureScale = median(ws.map { $0.temperatureScale })
-            p.tintOffset = median(ws.map { $0.tintOffset })
-        }
+        p.temperatureScale = 1; p.tintOffset = 0
         if !k.isEmpty {
             let ks = k.map { $0.corrected(from: applied) }
             p.adjustments["RedHue"] = median(ks.map { $0.adjustment("RedHue") })
             p.adjustments["RedSaturation"] = median(ks.map { $0.adjustment("RedSaturation") })
         }
         p = rounded(p)
-        let spreadTint = w.count > 1 ? mad(w.map { $0.corrected(from: applied).tintOffset }) : 0
+        let spreadTint = w.count > 1 ? mad(w.map { -CalibrationSlopes.tintPerA * $0.deltaA }) : 0
         let spreadHue = k.count > 1 ? mad(k.map { $0.corrected(from: applied).adjustment("RedHue") }) : 0
         let dA = median(w.map { $0.deltaA }), dB = median(w.map { $0.deltaB })
         let dH = median(k.map { $0.deltaHue }), cr = k.isEmpty ? 1 : median(k.map { $0.chromaRatio })
         let quality: CalibrationQuality
-        if ok.count >= 3 && w.count >= 2 && k.count >= 2 && spreadTint <= 3 && spreadHue <= 3 { quality = .boa }
-        else if ok.count >= 2 && spreadTint <= 6 && spreadHue <= 6 { quality = .razoavel }
+        if k.count >= 3 && spreadHue <= 3 { quality = .boa }
+        else if k.count >= 2 && spreadHue <= 6 { quality = .razoavel }
         else { quality = .fraca }
         _ = each
-        let within = !w.isEmpty && !k.isEmpty && abs(dA) <= 0.6 && abs(dB) <= 0.6 && abs(dH) <= 1.5 && abs(cr - 1) <= 0.05
+        let within = !k.isEmpty && abs(dH) <= 1.5 && abs(cr - 1) <= 0.05
         return CalibrationEstimate(proposed: p, usedPairs: ok.count, medianDeltaA: dA, medianDeltaB: dB, medianDeltaHue: dH,
                                    medianChromaRatio: cr, spreadTint: spreadTint, spreadHue: spreadHue,
                                    quality: quality, withinTolerance: within)

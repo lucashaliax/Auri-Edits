@@ -7,13 +7,9 @@ local LrTasks = import 'LrTasks'
 
 local Engine = {}
 
+-- O motor vai dentro do plugin, na pasta bin.
 local candidatos = {
   function() return LrPathUtils.child(LrPathUtils.child(_PLUGIN.path, 'bin'), 'auri-engine') end,
-  function() return '/Applications/Auri Edits.app/Contents/Helpers/auri-engine' end,
-  function()
-    return LrPathUtils.child(LrPathUtils.getStandardFilePath('home'),
-      'Applications/Auri Edits.app/Contents/Helpers/auri-engine')
-  end,
 }
 
 function Engine.path()
@@ -31,13 +27,25 @@ function Engine.supportDir()
     'Library/Application Support'), 'Auri Edits')
 end
 
+-- Pasta que não pode se perder (calibração das câmeras e ajustes do motor), ao lado do plugin:
+--   Lightroom Plugins/Auri Edits/AuriEdits.lrplugin
+--   Lightroom Plugins/Auri Edits/Calibração
+-- Se o plugin não estiver dentro de uma pasta "Auri Edits", ela é criada ao lado dele.
+function Engine.pastaCalibracao()
+  local pai = LrPathUtils.parent(_PLUGIN.path)
+  local base = (LrPathUtils.leafName(pai) == 'Auri Edits') and pai or LrPathUtils.child(pai, 'Auri Edits')
+  local pasta = LrPathUtils.child(base, 'Calibração')
+  LrFileUtils.createAllDirectories(pasta)
+  return pasta
+end
+
 -- Executa o motor. Devolve (ok, saída de texto).
 function Engine.run(args, logPath)
   local exe = Engine.path()
   if not exe then return false, 'motor não encontrado' end
   -- Arquivo copiado de outro Mac: tira a quarentena e garante permissão de execução.
   LrTasks.execute('/bin/chmod +x ' .. q(exe) .. ' ; /usr/bin/xattr -d com.apple.quarantine ' .. q(exe) .. ' 2>/dev/null')
-  local partes = { q(exe) }
+  local partes = { 'AURI_CONFIG_DIR=' .. q(Engine.pastaCalibracao()), q(exe) }
   for _, a in ipairs(args) do partes[#partes + 1] = q(a) end
   local cmd = table.concat(partes, ' ') .. ' > ' .. q(logPath) .. ' 2>&1'
   local status = LrTasks.execute(cmd)

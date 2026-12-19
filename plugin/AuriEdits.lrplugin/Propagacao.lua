@@ -1,7 +1,7 @@
 --[[
 Propagacao.lua: aplica em cada foto a edição da âncora (rótulo azul) mais parecida.
 
-1. Junta as fotos do casamento e as âncoras azuis entre elas.
+1. Junta as fotos do projeto e as âncoras azuis entre elas.
 2. Grava um arquivo de trabalho e chama o motor, que decide os ajustes.
 3. Aplica os ajustes, marca amarelo/vermelho o que merece revisão e monta a coleção de revisão.
 ]]
@@ -77,7 +77,7 @@ local function confirmar(resumo)
         title = 'Opções',
         fill_horizontal = 1,
         f:checkbox { title = 'Compensar a exposição foto a foto (desmarcado: igual à da âncora)', value = LrView.bind 'ajustarExposicao' },
-        f:checkbox { title = 'Corrigir a cor entre câmeras (calibração da R8 e da 6D)', value = LrView.bind 'calibrarCameras' },
+        f:checkbox { title = 'Igualar as câmeras (painel Calibração em todas as fotos e balanço de branco entre câmeras)', value = LrView.bind 'calibrarCameras' },
         f:checkbox { title = 'Montar a coleção “' .. COLECAO_REVISAO .. '” com as fotos para revisar',
           value = LrView.bind 'criarColecao' },
       },
@@ -109,7 +109,7 @@ local Propagacao = {}
 -- fotos: lista de LrPhoto (as fotos do casamento). Mostra a confirmação, aplica e mostra o resumo.
 function Propagacao.run(catalog, fotos)
   if #fotos == 0 then
-    LrDialogs.message('Nenhuma foto selecionada', 'Selecione as fotos do casamento na Biblioteca e tente de novo.', 'info')
+    LrDialogs.message('Nenhuma foto selecionada', 'Selecione as fotos do projeto na Biblioteca e tente de novo.', 'info')
     return
   end
   if not Engine.path() then
@@ -133,7 +133,7 @@ function Propagacao.run(catalog, fotos)
 
   if ancoras == 0 then
     LrDialogs.message('Nenhuma âncora entre as fotos selecionadas.',
-      'Edite algumas fotos de cada momento e marque-as com o rótulo azul. Depois selecione todas as fotos do casamento e rode de novo.', 'info')
+      'Edite algumas fotos de cada momento e marque-as com o rótulo azul. Depois selecione todas as fotos do projeto e rode de novo.', 'info')
     return
   end
   if alvos == 0 then
@@ -152,7 +152,7 @@ function Propagacao.run(catalog, fotos)
   local pasta = Comum.pastaTemporaria('auri-edits')
   progresso = LrProgressScope { title = 'Auri Edits: analisando ' .. plural(#job.photos, 'foto', 'fotos') }
   progresso:setIndeterminate()
-  local resultado, erroMotor = Comum.rodarMotor('propagate', job, pasta, { '--extra-cache', Comum.seedDir() })
+  local resultado, erroMotor = Comum.rodarMotor('propagate', job, pasta)
   progresso:done()
   if not resultado then
     LrDialogs.message('O motor não conseguiu terminar a análise.', tostring(erroMotor), 'critical')
@@ -208,6 +208,21 @@ function Propagacao.run(catalog, fotos)
   end
   progresso:done()
 
+  -- Âncoras: só o painel Calibração da própria câmera (o resto da âncora não muda).
+  local ancorasCalibradas = 0
+  for _, upd in ipairs(resultado.anchorUpdates or {}) do
+    local alvo = porId[upd.id]
+    if alvo and upd.settings then
+      local okA, errA = LrTasks.pcall(function()
+        catalog:withWriteAccessDo('Auri Edits: calibração de ' .. (upd.name or 'âncora'), function()
+          alvo.photo:applyDevelopSettings(upd.settings)
+        end, { timeout = 60 })
+      end)
+      if okA then ancorasCalibradas = ancorasCalibradas + 1
+      else primeiroErro = primeiroErro or tostring(errA) end
+    end
+  end
+
   -- Coleção de revisão
   if opcoes.criarColecao and #revisar > 0 then
     LrTasks.pcall(function()
@@ -227,14 +242,20 @@ function Propagacao.run(catalog, fotos)
     string.format('%s de %d usadas.', plural(st.anchorsUsed or 0, 'âncora', 'âncoras'), st.anchors or 0),
   }
   if (st.calibrated or 0) > 0 then
-    linhas[#linhas + 1] = string.format('Calibração de câmera aplicada em %s.', plural(st.calibrated, 'foto', 'fotos'))
+    linhas[#linhas + 1] = string.format('Painel Calibração aplicado em %s.', plural(st.calibrated, 'foto', 'fotos'))
+  end
+  if ancorasCalibradas > 0 then
+    linhas[#linhas + 1] = string.format('%s receberam só o painel Calibração da câmera.', plural(ancorasCalibradas, 'âncora', 'âncoras'))
+  end
+  if (st.otherCamera or 0) > 0 then
+    linhas[#linhas + 1] = string.format('%s usaram âncora de outra câmera (balanço de branco compensado).', plural(st.otherCamera, 'foto', 'fotos'))
   end
   if (st.blackAndWhiteAnchors or 0) > 0 then
     linhas[#linhas + 1] = string.format('%s em preto e branco não serviram de base para fotos coloridas.',
       plural(st.blackAndWhiteAnchors, 'âncora', 'âncoras'))
   end
   if (st.measuredByCamera or 0) > 0 and (st.measuredByLightroom or 0) == 0 then
-    linhas[#linhas + 1] = 'Dica: rode "Analisar fotos" logo depois da seleção, antes de editar as âncoras. A medição fica bem mais precisa.'
+    linhas[#linhas + 1] = 'Dica: rode "Analisar" logo depois da seleção, antes de editar as âncoras. A medição fica bem mais precisa.'
   end
   for _, w in ipairs(resultado.warnings or {}) do linhas[#linhas + 1] = '⚠ ' .. w end
   local erros = resultado.errors or {}

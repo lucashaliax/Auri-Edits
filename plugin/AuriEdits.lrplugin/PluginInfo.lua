@@ -24,22 +24,22 @@ return {
         },
         f:row {
           f:static_text { title = 'Local do motor:', width_in_chars = 14 },
-          f:static_text { title = motor or 'Instale o app Auri Edits ou coloque auri-engine na pasta bin do plugin.',
+          f:static_text { title = motor or 'Não encontrado: reinstale o plugin (o motor fica na pasta bin).',
             fill_horizontal = 1, truncation = 'middle', width_in_chars = 50 },
         },
         f:row {
-          f:static_text { title = 'Dados:', width_in_chars = 14 },
-          f:static_text { title = Engine.supportDir(), fill_horizontal = 1, truncation = 'middle', width_in_chars = 50 },
+          f:static_text { title = 'Calibração:', width_in_chars = 14 },
+          f:static_text { title = Engine.pastaCalibracao(), fill_horizontal = 1, truncation = 'middle', width_in_chars = 50 },
           f:push_button {
             title = 'Abrir pasta',
             action = function()
-              local d = Engine.supportDir()
+              local d = Engine.pastaCalibracao()
               if LrFileUtils.exists(d) then LrShell.revealInShell(d) end
             end,
           },
         },
         f:static_text {
-          title = 'Uso: edite algumas fotos de cada momento, marque com rótulo azul, selecione o casamento inteiro e use Biblioteca > Extras de plug-in > Propagar edições das âncoras.',
+          title = 'Uso: Biblioteca > Extras de plug-in > Auri Edits… · 1. Analisar logo depois da seleção · 2. Editar as âncoras sugeridas e marcar de azul · 3. Propagar.',
           width_in_chars = 70, height_in_lines = 2,
         },
       },

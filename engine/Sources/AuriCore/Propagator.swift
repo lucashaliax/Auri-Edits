@@ -22,6 +22,7 @@ public final class Propagator {
     public let settings: EngineSettings
     public let library: CameraLibrary
     public var asShot: AsShotCache
+    var asShotTimeline = [String: [(Double, Double, Double)]]()
 
     public init(settings: EngineSettings, library: CameraLibrary, asShot: AsShotCache = AsShotCache()) {
         self.settings = settings; self.library = library; self.asShot = asShot
@@ -120,27 +121,48 @@ public final class Propagator {
             if let n = near { anchorAsShot[a.photo.id] = (n.photo.temperature!, n.photo.tint!) }
         }
 
-        // 4. Para cada foto, a âncora mais próxima.
+        // As Shot conhecido de cada câmera ao longo do dia (para fotos que já não estão em As Shot).
+        asShotTimeline = [:]
+        for p in all {
+            let e: (Double, Double)? = p.photo.isAsShot && p.photo.temperature != nil && p.photo.tint != nil
+                ? (p.photo.temperature!, p.photo.tint!)
+                : asShot.entries[cacheKey(p.photo)].map { ($0.temperature, $0.tint) }
+            if let e = e { asShotTimeline[p.meta.model, default: []].append((p.meta.time, e.0, e.1)) }
+        }
+
+        // 4. Para cada foto, a âncora mais parecida de qualquer câmera
+        //    (âncora de outra câmera leva uma pequena penalidade).
         var used = Set<String>()
-        let byModel = Dictionary(grouping: anchors, by: { $0.meta.model })
         var out = [PhotoResult?](repeating: nil, count: targets.count)
         DispatchQueue.concurrentPerform(iterations: targets.count) { i in
             let t = targets[i]
             var best: (Double, Analyzed, Bool)?
-            for a in byModel[t.meta.model] ?? [] {
-                let d = distance(t, a)
-                if best == nil || d < best!.0 { best = (d, a, false) }
-            }
-            if best == nil {
-                for a in anchors {
-                    let d = distance(t, a) + settings.otherCameraPenalty
-                    if best == nil || d < best!.0 { best = (d, a, true) }
-                }
+            for a in anchors {
+                let other = a.meta.model != t.meta.model
+                let d = distance(t, a) + (other ? settings.otherCameraPenalty : 0)
+                if best == nil || d < best!.0 { best = (d, a, other) }
             }
             guard let (score, a, other) = best else { return }
             let r = buildResult(target: t, anchor: a, score: score, otherCamera: other,
                                 anchorAsShot: anchorAsShot[a.photo.id], settings: s)
             lock.lock(); out[i] = r; lock.unlock()
+        }
+
+        // 5. Âncoras recebem o painel Calibração da própria câmera (só esses ajustes).
+        if s.applyCameraCalibration {
+            for a in anchorsAll {
+                guard let c = library.calibration(for: a.meta.model), !c.isNeutral else { continue }
+                let anc = a.photo.settings ?? [:]
+                if Propagator.isPanelCalibrated(anc, camera: c) { continue }
+                var upd = DevelopSettings()
+                for (k, v) in c.adjustments where v != 0 {
+                    upd[k] = .number(max(-100, min(100, (anc[k]?.number ?? 0) + v)))
+                }
+                if !upd.isEmpty {
+                    result.anchorUpdates.append(AnchorUpdate(id: a.photo.id, name: a.photo.displayName, settings: upd))
+                }
+            }
+            result.stats.anchorsCalibrated = result.anchorUpdates.count
         }
         for r in out {
             guard let r = r else { result.stats.withoutAnchor += 1; continue }
@@ -148,6 +170,7 @@ public final class Propagator {
             used.insert(r.anchorId)
             switch r.confidence { case .alta: result.stats.alta += 1; case .media: result.stats.media += 1; case .baixa: result.stats.baixa += 1 }
             if r.calibrated { result.stats.calibrated += 1 }
+            if r.otherCamera { result.stats.otherCamera += 1 }
         }
         result.stats.anchorsUsed = used.count
         result.stats.seconds = Date().timeIntervalSince(start)
@@ -155,6 +178,20 @@ public final class Propagator {
     }
 
     func cacheKey(_ p: JobPhoto) -> String { p.path ?? p.id }
+
+    /// As Shot de uma foto: o dela, o guardado, ou o da foto mais próxima no tempo da mesma câmera.
+    func asShotOf(_ p: Analyzed) -> (Double, Double)? {
+        if p.photo.isAsShot, let t = p.photo.temperature, let ti = p.photo.tint { return (t, ti) }
+        if let e = asShot.entries[cacheKey(p.photo)] { return (e.temperature, e.tint) }
+        guard let near = asShotTimeline[p.meta.model]?.min(by: { abs($0.0 - p.meta.time) < abs($1.0 - p.meta.time) }) else { return nil }
+        return (near.1, near.2)
+    }
+
+    /// A âncora já tem o painel Calibração da câmera (aplicado pelo plugin ou à mão):
+    /// algum dos ajustes da calibração está diferente de zero.
+    static func isPanelCalibrated(_ anc: DevelopSettings, camera c: CameraCalibration) -> Bool {
+        c.adjustments.contains { $0.value != 0 && (anc[$0.key]?.number ?? 0) != 0 }
+    }
 
     // MARK: - Ajustes de uma foto
 
@@ -176,16 +213,20 @@ public final class Propagator {
 
         // Balanço de branco: mantém a correção que você fez na âncora em relação ao As Shot,
         // e entre cenas diferentes acompanha um pouco a cor da luz.
+        // Âncora de outra câmera (v0.5.0): a correção vai relativa ao As Shot de cada câmera.
+        // Nas suas âncoras do casamento teste, R8 no As Shot (5950/+5) e R no As Shot (5700/+14)
+        // são o mesmo tom; então uma âncora da R em +14 vira +5 na R8, e +16 vira +7.
         let ratio = exp(-s.whiteBalanceSlope * (1 - near) * (t.features.rb - a.features.rb))
         let ancT = anc["Temperature"]?.number ?? anc["CustomTemperature"]?.number
         let ancTint = anc["Tint"]?.number ?? anc["CustomTint"]?.number
         var temp: Double?, tint: Double?
         if let aT = ancT, let aTi = ancTint {
-            let tAs: (Double, Double)? = t.photo.isAsShot && t.photo.temperature != nil && t.photo.tint != nil
-                ? (t.photo.temperature!, t.photo.tint!)
-                : asShot.entries[cacheKey(t.photo)].map { ($0.temperature, $0.tint) }
-            let aAs = anchorAsShot
-            if let ta = tAs, let aa = aAs, !otherCamera {
+            let tAs: (Double, Double)? = otherCamera ? asShotOf(t)
+                : (t.photo.isAsShot && t.photo.temperature != nil && t.photo.tint != nil
+                    ? (t.photo.temperature!, t.photo.tint!)
+                    : asShot.entries[cacheKey(t.photo)].map { ($0.temperature, $0.tint) })
+            let aAs = anchorAsShot ?? (otherCamera ? asShotOf(a) : nil)
+            if let ta = tAs, let aa = aAs {
                 temp = ta.0 * (aT / aa.0) * ratio
                 tint = ta.1 + (aTi - aa.1)
             } else {
@@ -194,34 +235,22 @@ public final class Propagator {
             }
         }
 
-        // Calibração de câmera
+        // Painel Calibração (v0.5.0): universal. Toda foto de câmera calibrada recebe a calibração
+        // da própria câmera. Se a âncora já tem a calibração da câmera dela, ela é tirada antes
+        // (a base é o seu preset). Temperatura e tint não entram aqui.
         var calibrated = false
         if s.applyCameraCalibration {
-            let tc = library.calibration(for: t.meta.model)
-            let ac = library.calibration(for: a.meta.model)
-            var tempScale = 1.0, tintAdd = 0.0, adds = [String: Double]()
-            if !otherCamera {
-                if let c = tc, !c.isNeutral {
-                    // Se a âncora já tem ajuste no painel Calibração, você calibrou à mão: não soma de novo.
-                    let handCalibrated = c.adjustments.keys.contains { (anc[$0]?.number ?? 0) != 0 }
-                    if !handCalibrated { tempScale = c.temperatureScale; tintAdd = c.tintOffset; adds = c.adjustments }
-                }
-            } else {
-                if let c = tc, !c.isNeutral {
-                    tempScale *= c.temperatureScale; tintAdd += c.tintOffset
-                    for (k, v) in c.adjustments { adds[k, default: 0] += v }
-                }
-                if let c = ac, !c.isNeutral {
-                    tempScale /= c.temperatureScale; tintAdd -= c.tintOffset
-                    for (k, v) in c.adjustments { adds[k, default: 0] -= v }
-                }
+            let tc = library.calibration(for: t.meta.model).flatMap { $0.isNeutral ? nil : $0 }
+            let ac = library.calibration(for: a.meta.model).flatMap { $0.isNeutral ? nil : $0 }
+            var adds = [String: Double]()
+            if let c = ac, Propagator.isPanelCalibrated(anc, camera: c) {
+                for (k, v) in c.adjustments { adds[k, default: 0] -= v }
             }
-            if tempScale != 1 || tintAdd != 0 || adds.values.contains(where: { $0 != 0 }) {
-                calibrated = true
-                if let tt = temp { temp = tt * tempScale }
-                if let ti = tint { tint = ti + tintAdd }
-                for (k, v) in adds { out[k] = .number(((out[k]?.number) ?? 0) + v) }
+            if let c = tc { for (k, v) in c.adjustments { adds[k, default: 0] += v } }
+            for (k, v) in adds where v != 0 {
+                out[k] = .number(max(-100, min(100, ((out[k]?.number) ?? 0) + v)))
             }
+            if let c = tc, c.adjustments.values.contains(where: { $0 != 0 }) { calibrated = true }
         }
         if let tt = temp, let ti = tint {
             out["WhiteBalance"] = .string("Custom")

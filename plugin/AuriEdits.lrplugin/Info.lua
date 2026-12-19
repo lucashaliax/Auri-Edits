@@ -6,18 +6,18 @@ return {
   LrPluginInfoUrl = 'https://auri.com.br',
   LrPluginInfoProvider = 'PluginInfo.lua',
 
+  -- Biblioteca > Extras de plug-in
   LrLibraryMenuItems = {
     { title = 'Auri Edits…', file = 'Painel.lua' },
-    { title = '1. Analisar fotos (antes de editar)…', file = 'Analisar.lua' },
-    { title = '2. Propagar edições das âncoras…', file = 'Propagar.lua' },
-    { title = 'Calibrar câmera…', file = 'CalibrarCamera.lua' },
+    { title = 'Analisar', file = 'Analisar.lua' },
+    { title = 'Propagar…', file = 'Propagar.lua' },
   },
+  -- Arquivo > Extras de plug-in
   LrExportMenuItems = {
     { title = 'Auri Edits…', file = 'Painel.lua' },
-    { title = 'Auri Edits: analisar fotos (antes de editar)…', file = 'Analisar.lua' },
-    { title = 'Auri Edits: propagar edições das âncoras…', file = 'Propagar.lua' },
-    { title = 'Auri Edits: calibrar câmera…', file = 'CalibrarCamera.lua' },
+    { title = 'Analisar', file = 'Analisar.lua' },
+    { title = 'Propagar…', file = 'Propagar.lua' },
   },
 
-  VERSION = { major = 0, minor = 4, revision = 0 },
+  VERSION = { major = 0, minor = 6, revision = 4 },
 }

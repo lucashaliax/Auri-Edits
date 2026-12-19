@@ -1,5 +1,5 @@
 --[[
-Cenas.lua: pede ao motor a divisão do casamento em cenas (por câmera) e as fotos
+Cenas.lua: pede ao motor a divisão do projeto em cenas (por câmera) e as fotos
 sugeridas para editar como âncora.
 ]]
 local LrTasks = import 'LrTasks'
@@ -16,7 +16,7 @@ function Cenas.calcular(catalog, fotos, sensibilidade, progresso)
   local job = { version = 1, catalog = catalog:getPath(), photos = lista,
     options = { sceneSensitivity = sensibilidade or 3 } }
   local pasta = Comum.pastaTemporaria('auri-edits-cenas')
-  local res, erro = Comum.rodarMotor('scenes', job, pasta, { '--extra-cache', Comum.seedDir() })
+  local res, erro = Comum.rodarMotor('scenes', job, pasta)
   if not res then return nil, erro end
   return res, porId, n
 end

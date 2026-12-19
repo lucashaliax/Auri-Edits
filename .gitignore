@@ -4,3 +4,4 @@ plugin/AuriEdits.lrplugin/bin/
 Compilado/
 compilacao.log
 app/.build/
+.DS_Store

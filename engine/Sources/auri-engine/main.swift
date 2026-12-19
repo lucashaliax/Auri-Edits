@@ -7,6 +7,7 @@ import AuriCore
 //   auri-engine analyze --job job.json --out result.json   (renderizações do Lightroom)
 //   auri-engine analyze arquivo.CR3 [...]                  (teste)
 //   auri-engine calib-pairs --job job.json --out pairs.json  (pares para calibrar câmeras)
+//   auri-engine config --job mudancas.json --out config.json  (janela do plugin: câmeras, ajustes, histórico)
 //   auri-engine library
 //   auri-engine version
 
@@ -215,6 +216,35 @@ case "propagate":
                     to: AuriPaths.history.appendingPathComponent("\(stamp).json"))
     let s = result.stats
     print("ok fotos=\(s.targets) ancoras=\(s.anchors) alta=\(s.alta) media=\(s.media) baixa=\(s.baixa) erros=\(result.errors.count) tempo=\(String(format: "%.1f", s.seconds))s")
+
+case "config":
+    // Lê (e, se pedido, muda) a biblioteca de câmeras e os ajustes do motor; devolve tudo para a janela.
+    guard let jobPath = arg("--job", in: args), let outPath = arg("--out", in: args) else {
+        fail("uso: auri-engine config --job mudancas.json --out config.json")
+    }
+    var catalogPath: String?
+    if let data = FileManager.default.contents(atPath: jobPath), !data.isEmpty {
+        let edits: ConfigEdits
+        do { edits = try JSONDecoder().decode(ConfigEdits.self, from: data) } catch { fail("Mudanças inválidas: \(error)") }
+        catalogPath = edits.catalog
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+        var lib = Store.cameraLibrary()
+        let before = lib
+        edits.apply(to: &lib, date: f.string(from: Date()))
+        if lib != before {
+            do { try Store.saveCameraLibrary(lib) } catch { fail("Não consegui gravar a biblioteca: \(error)") }
+        }
+        if edits.resetSettings {
+            do { try Store.saveEngineSettings(EngineSettings()) } catch { fail("Não consegui gravar os ajustes: \(error)") }
+        } else if let s = edits.settings {
+            do { try Store.saveEngineSettings(s) } catch { fail("Não consegui gravar os ajustes: \(error)") }
+        }
+        if !edits.clearCache.isEmpty { CacheItem.clear(ids: edits.clearCache, catalog: catalogPath, keep: Set(edits.keepPaths)) }
+    }
+    let snap = ConfigSnapshot.load(catalog: catalogPath)
+    do { try encoder.encode(snap).write(to: URL(fileURLWithPath: outPath), options: .atomic) }
+    catch { fail("Não consegui gravar \(outPath): \(error)") }
+    print("ok cameras=\(snap.library.cameras.count) historico=\(snap.history.count)")
 
 default:
     fail("comando desconhecido: \(command)")

@@ -128,28 +128,41 @@ public struct JobStats: Codable {
     public var baixa = 0
     public var withoutAnchor = 0
     public var calibrated = 0
+    /// Fotos que copiaram âncora de outra câmera (com balanço de branco compensado).
+    public var otherCamera = 0
+    /// Âncoras que receberam o painel Calibração da própria câmera nesta rodada.
+    public var anchorsCalibrated = 0
     /// Fotos medidas pela renderização do Lightroom / pela prévia da câmera.
     public var measuredByLightroom = 0
     public var measuredByCamera = 0
     public var seconds = 0.0
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case targets, anchors, anchorsUsed, blackAndWhiteAnchors, alta, media, baixa, withoutAnchor, calibrated, measuredByLightroom, measuredByCamera, seconds }
+    enum CodingKeys: String, CodingKey { case targets, anchors, anchorsUsed, blackAndWhiteAnchors, alta, media, baixa, withoutAnchor, calibrated, otherCamera, anchorsCalibrated, measuredByLightroom, measuredByCamera, seconds }
     // Histórico de versões antigas pode não ter todos os campos.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func i(_ k: CodingKeys) -> Int { ((try? c.decodeIfPresent(Int.self, forKey: k)) ?? nil) ?? 0 }
         targets = i(.targets); anchors = i(.anchors); anchorsUsed = i(.anchorsUsed); blackAndWhiteAnchors = i(.blackAndWhiteAnchors)
         alta = i(.alta); media = i(.media); baixa = i(.baixa); withoutAnchor = i(.withoutAnchor); calibrated = i(.calibrated)
+        otherCamera = i(.otherCamera); anchorsCalibrated = i(.anchorsCalibrated)
         measuredByLightroom = i(.measuredByLightroom); measuredByCamera = i(.measuredByCamera)
         seconds = ((try? c.decodeIfPresent(Double.self, forKey: .seconds)) ?? nil) ?? 0
     }
+}
+
+public struct AnchorUpdate: Codable {
+    public var id: String
+    public var name: String
+    public var settings: DevelopSettings
 }
 
 public struct JobResult: Codable {
     public var version = 1
     public var engineVersion = AuriEngine.version
     public var results: [PhotoResult] = []
+    /// Só o painel Calibração a gravar nas âncoras (o resto da âncora não muda).
+    public var anchorUpdates: [AnchorUpdate] = []
     public var errors: [PhotoError] = []
     public var cameras: [CameraCount] = []
     public var warnings: [String] = []
@@ -157,5 +170,5 @@ public struct JobResult: Codable {
 }
 
 public enum AuriEngine {
-    public static let version = "0.4.0"
+    public static let version = "0.6.4"
 }
