@@ -1,0 +1,52 @@
+# Auri Edits: contexto para o Claude
+
+Plugin do Lightroom Classic (Lua) + motor em Swift (`auri-engine`) que copia a edição das
+**âncoras** (fotos com rótulo AZUL, editadas à mão) para as outras fotos de um projeto.
+O usuário é fotógrafo (Auri Memórias), não programa: explicar em português, passo a passo, sem jargão.
+
+## Estrutura
+
+- `engine/`: pacote Swift `AuriCore` + CLI `auri-engine`. O plugin chama o motor com arquivos JSON
+  (`--job` / `--out`). Comandos: `features`, `scenes`, `propagate`, `config`, `library`, ...
+- `plugin/AuriEdits.lrplugin/`: o plugin. Menu: **Auri Edits…** (janela com abas Projeto, Câmeras,
+  Ajustes, Histórico, Cache), **Analisar**, **Propagar…**.
+- `Compilar Auri Edits.command`: compila o motor e monta `Compilado/AuriEdits.lrplugin`.
+- `testes/` (fora do Git, só neste Mac): projeto teste, bases de regressão, XMPs das âncoras,
+  exemplos de calibração e o contexto antigo (`CONTEXTO-AURI-EDITS.md`, v0.4.0).
+
+## Compilar e testar
+
+- Xcode instalado. Sempre usar `--scratch-path "$HOME/Library/Caches/Auri Edits Build/<engine|engine-debug>"`
+  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (19 testes).
+- Não há Lua no Mac: conferir os .lua por balanço de blocos e sintaxe com cuidado.
+- O usuário instala e testa no Lightroom. **Não operar o Lightroom.**
+
+## Instalação (no Mac do usuário)
+
+`~/Documents/Trabalho/Software/Lightroom Plugins/Auri Edits/`
+- `AuriEdits.lrplugin`: trocar só esta pasta pela de `Compilado` a cada versão (Lightroom fechado).
+- `Calibração/` (`cameras.json`, `settings.json`): sincronizada no iCloud, **nunca apagar nem limpar**.
+  O plugin passa essa pasta ao motor em `AURI_CONFIG_DIR`.
+- Cache (medidas, propagadas, as-shot, history): `~/Library/Application Support/Auri Edits`;
+  registros ao lado do catálogo; temporários `auri-edits-*`. Botão "Limpar cache…" manda tudo para o Lixo.
+
+## Regras que não mudam
+
+- **Nunca alterar os XMP da pasta dos RAW.** O plugin só grava no catálogo.
+- **Não revelar o RAW pelo macOS (Core Image / Preview) para medir.** Medir sempre pela renderização do
+  próprio Lightroom (Analisar, antes de editar). Foto já editada ou azul não é medida de novo.
+- Âncora = rótulo azul. O plugin só grava nas âncoras as chaves do painel Calibração.
+- Antes de mandar versão nova, conferir contra o resultado aprovado (bases em `testes/regressao`).
+- Textos para o usuário: "projeto", nunca "casamento". Interface com cara de produto acabado,
+  janela de largura fixa (texto quebrado é medido por `linhasPara`).
+- Commit e push só quando o usuário pedir. Não colocar dados de clientes no repositório.
+
+## Decisões de calibração e balanço de branco (v0.5+)
+
+- Calibração = só o painel Calibração (RedHue, RedSaturation, ...). Nunca temperatura/tint.
+  É universal: toda foto de câmera calibrada recebe o painel (EOS R é a referência; R8 e 6D têm valores).
+- A âncora pode ser de qualquer câmera (a mais parecida; outra câmera tem penalidade `otherCameraPenalty`).
+- Mesma câmera: balanço de branco igual ao da âncora, relativo ao As Shot.
+- Outra câmera: temperatura × (As Shot alvo / As Shot âncora) e tint + (diferença de As Shot).
+  Offsets medidos por pixel foram testados e rejeitados (ruído entre ambientes).
+- Painel: remove o da câmera da âncora (se ela já tinha) e soma o da câmera alvo.
