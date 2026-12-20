@@ -50,6 +50,12 @@ function Comum.fotosDoProjeto(catalog)
   return fotos, nomes
 end
 
+-- Só as fotos selecionadas na Biblioteca (vazio se nada estiver selecionado).
+function Comum.fotosSelecionadas(catalog)
+  if not catalog:getTargetPhoto() then return {} end
+  return catalog:getTargetPhotos() or {}
+end
+
 -- Metadados formatados com o número de série da câmera, quando o Lightroom tiver esse campo.
 function Comum.formatados(catalog, fotos, chaves)
   local comSerie = { 'cameraSerialNumber' }

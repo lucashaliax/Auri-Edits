@@ -9,7 +9,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 - `engine/`: pacote Swift `AuriCore` + CLI `auri-engine`. O plugin chama o motor com arquivos JSON
   (`--job` / `--out`). Comandos: `features`, `scenes`, `propagate`, `config`, `library`, ...
 - `plugin/AuriEdits.lrplugin/`: o plugin. Menu: **Auri Edits…** (janela com abas Projeto, Câmeras,
-  Ajustes, Histórico, Cache), **Analisar**, **Propagar…**.
+  Ajustes, Histórico, Cache), **Analisar**, **Analisar selecionadas**, **Propagar…**.
 - `Compilar Auri Edits.command`: compila o motor e monta `Compilado/AuriEdits.lrplugin`.
 - `testes/` (fora do Git, só neste Mac): projeto teste, bases de regressão, XMPs das âncoras,
   exemplos de calibração e o contexto antigo (`CONTEXTO-AURI-EDITS.md`, v0.4.0).

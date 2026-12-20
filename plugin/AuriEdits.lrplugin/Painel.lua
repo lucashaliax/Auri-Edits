@@ -239,13 +239,17 @@ local function mostrarJanela(est)
       f:group_box {
         title = '1. Analisar', width = LARG,
         texto(st1, cor1),
-        nota('Mede cor e luz de cada foto numa prévia do Lightroom, divide o projeto em cenas (cada câmera separada) e sugere qual foto editar em cada cena. Rode logo depois da seleção, antes de editar.'),
+        nota('Mede cor e luz de cada foto numa prévia do Lightroom, divide em cenas (cada câmera separada) e sugere qual foto editar em cada cena. Rode logo depois da seleção, antes de editar. "Analisar selecionadas" vale só para as fotos selecionadas na Biblioteca e mantém as sugestões do resto do projeto.'),
         f:row {
           f:static_text { title = 'Divisão em cenas:', width = 120 },
           f:slider { value = bind 'sens', min = 1, max = 5, integral = true, width = 170 },
           f:static_text { title = bind 'sensNome', width = 130 },
-          f:spacer { width = CAIXA - 120 - 170 - 130 - 180 - 30 },
-          botao('Analisar', 'analisar', total > 0, 180),
+        },
+        f:row {
+          f:spacer { width = CAIXA - 230 - 180 - 30 },
+          botao((est.nSelecionadas or 0) > 0 and ('Analisar selecionadas (' .. est.nSelecionadas .. ')') or 'Analisar selecionadas',
+            'analisarSel', (est.nSelecionadas or 0) > 0, 230),
+          botao('Analisar o projeto', 'analisar', total > 0, 180),
         },
       },
       f:group_box {
@@ -548,7 +552,8 @@ local function janela()
       cfg = {}
     end
     local r = mostrarJanela { res = res, n = n, nomes = nomes, cfg = cfg, aviso = aviso,
-      corAviso = corAviso, temColecao = Cenas.colecao(catalog) ~= nil, temporarios = Config.temporarios() } or {}
+      corAviso = corAviso, temColecao = Cenas.colecao(catalog) ~= nil, temporarios = Config.temporarios(),
+      nSelecionadas = #Comum.fotosSelecionadas(catalog) } or {}
     local acao, mudancas = r.acao, r.mudancas
     aviso, corAviso = nil, nil
 
@@ -565,6 +570,14 @@ local function janela()
     if acao == 'analisar' then
       local texto, ok = Passos.analisar(catalog, fotos)
       aviso, corAviso = texto, ok and VERDE or LARANJA
+    elseif acao == 'analisarSel' then
+      local sel = Comum.fotosSelecionadas(catalog)
+      if #sel == 0 then
+        aviso, corAviso = 'Selecione na Biblioteca as fotos que quer analisar.', LARANJA
+      else
+        local texto, ok = Passos.analisar(catalog, sel, true)
+        aviso, corAviso = texto, ok and VERDE or LARANJA
+      end
     elseif acao == 'mostrar' then
       local col = Cenas.colecao(catalog) or Cenas.montarColecao(catalog, porId, res.suggestedIds)
       if not Cenas.mostrar(catalog, col) then

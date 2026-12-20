@@ -6,3 +6,4 @@ compilacao.log
 app/.build/
 .DS_Store
 testes/
+graphify-out/

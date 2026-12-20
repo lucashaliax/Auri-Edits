@@ -3,6 +3,8 @@ Passos.lua: o passo "Analisar" (medir as fotos e sugerir âncoras), usado pelo m
 ]]
 local LrProgressScope = import 'LrProgressScope'
 local LrPrefs = import 'LrPrefs'
+local LrTasks = import 'LrTasks'
+local LrDialogs = import 'LrDialogs'
 
 local Comum = require 'Comum'
 local Cenas = require 'Cenas'
@@ -23,8 +25,9 @@ function Passos.cenas(catalog, fotos)
 end
 
 -- Mede as fotos que faltam, sugere âncoras e monta a coleção "Editar estas".
--- Devolve (texto do resultado, ok).
-function Passos.analisar(catalog, fotos)
+-- soSelecionadas: as cenas e sugestões valem só para essas fotos; na coleção, só as sugestões
+-- delas são trocadas (as do resto do projeto ficam). Devolve (texto do resultado, ok).
+function Passos.analisar(catalog, fotos, soSelecionadas)
   local res, porId = Passos.cenas(catalog, fotos)
   if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
 
@@ -40,8 +43,11 @@ function Passos.analisar(catalog, fotos)
     if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
   end
 
-  local _, qtd = Cenas.montarColecao(catalog, porId, res.suggestedIds)
+  local _, qtd = Cenas.montarColecao(catalog, porId, res.suggestedIds, soSelecionadas and fotos or nil)
   local linhas = {}
+  if soSelecionadas then
+    linhas[#linhas + 1] = 'Analisadas só as ' .. plural(#fotos, 'foto selecionada', 'fotos selecionadas') .. '.'
+  end
   if resumo then linhas[#linhas + 1] = Analise.texto(resumo) end
   linhas[#linhas + 1] = string.format('%s, separadas por câmera. %s na coleção “%s”.',
     plural(#(res.scenes or {}), 'cena', 'cenas'),
@@ -51,6 +57,42 @@ function Passos.analisar(catalog, fotos)
       ' sem medida (já editadas). Elas entram no Propagar pela prévia da câmera.'
   end
   return table.concat(linhas, '\n'), true
+end
+
+-- Itens de menu "Analisar" e "Analisar selecionadas".
+function Passos.menuAnalisar(soSelecionadas)
+  local Engine = require 'Engine'
+  LrTasks.startAsyncTask(function()
+    local ok, err = LrTasks.pcall(function()
+      if not Engine.path() then
+        LrDialogs.message('O motor do Auri Edits não foi encontrado.', Comum.motorAusente(), 'critical')
+        return
+      end
+      local catalog = Comum.catalogo()
+      local fotos
+      if soSelecionadas then
+        fotos = Comum.fotosSelecionadas(catalog)
+        if #fotos == 0 then
+          LrDialogs.message('Nenhuma foto selecionada', 'Selecione na Biblioteca as fotos que quer analisar e tente de novo.', 'info')
+          return
+        end
+      else
+        fotos = Comum.fotosDoProjeto(catalog)
+        if #fotos == 0 then
+          LrDialogs.message('Nenhuma foto', 'Selecione uma foto do projeto na Biblioteca e tente de novo.', 'info')
+          return
+        end
+      end
+      local texto, okA = Passos.analisar(catalog, fotos, soSelecionadas)
+      if okA then
+        LrDialogs.message('Auri Edits: análise pronta', texto ..
+          '\n\nAgora edite as fotos sugeridas, marque com rótulo azul e use Propagar.', 'info')
+      else
+        LrDialogs.message('Auri Edits', texto, 'warning')
+      end
+    end)
+    if not ok then LrDialogs.message('Auri Edits: algo deu errado', tostring(err), 'critical') end
+  end)
 end
 
 return Passos

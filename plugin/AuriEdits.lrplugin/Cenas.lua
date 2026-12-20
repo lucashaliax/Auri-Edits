@@ -22,7 +22,9 @@ function Cenas.calcular(catalog, fotos, sensibilidade, progresso)
 end
 
 -- Coloca as fotos sugeridas na coleção "Editar estas" (substitui o conteúdo anterior).
-function Cenas.montarColecao(catalog, porId, ids)
+-- escopo (opcional): lista de fotos analisadas. Só elas saem da coleção antes de entrar as novas
+-- sugestões; as sugestões de outras partes do projeto ficam.
+function Cenas.montarColecao(catalog, porId, ids, escopo)
   local fotos = {}
   for _, id in ipairs(ids or {}) do
     local p = porId[tostring(id)]
@@ -32,7 +34,11 @@ function Cenas.montarColecao(catalog, porId, ids)
   local ok, err = LrTasks.pcall(function()
     catalog:withWriteAccessDo('Auri Edits: fotos sugeridas', function()
       col = catalog:createCollection(Comum.COLECAO_SUGERIDAS, nil, true)
-      col:removeAllPhotos()
+      if escopo then
+        if #escopo > 0 then col:removePhotos(escopo) end
+      else
+        col:removeAllPhotos()
+      end
       if #fotos > 0 then col:addPhotos(fotos) end
     end, { timeout = 30 })
   end)
