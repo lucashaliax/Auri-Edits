@@ -6,7 +6,6 @@ import AuriCore
 //   auri-engine propagate --job job.json --out result.json
 //   auri-engine analyze --job job.json --out result.json   (renderizações do Lightroom)
 //   auri-engine analyze arquivo.CR3 [...]                  (teste)
-//   auri-engine calib-pairs --job job.json --out pairs.json  (pares para calibrar câmeras)
 //   auri-engine config --job mudancas.json --out config.json  (janela do plugin: câmeras, ajustes, histórico)
 //   auri-engine library
 //   auri-engine version
@@ -115,44 +114,6 @@ case "scenes":
     RunLog.save(command: "cenas", catalog: job.catalog, files: [(jobPath, "trabalho.json"), (outPath, "resposta.json")])
     print("ok fotos=\(out.photos) medidas=\(out.measured) cenas=\(out.scenes.count) sugeridas=\(out.suggestedIds.count)")
 
-case "calib-pairs":
-    // auri-engine calib-pairs --job job.json --out pairs.json
-    // Pares de fotos (câmera de referência × outra câmera) tiradas quase ao mesmo tempo.
-    guard let jobPath = arg("--job", in: args), let outPath = arg("--out", in: args) else {
-        fail("uso: auri-engine calib-pairs --job job.json --out pairs.json")
-    }
-    guard let data = FileManager.default.contents(atPath: jobPath) else { fail("Não encontrei o arquivo \(jobPath)") }
-    let job: Job
-    do { job = try JSONDecoder().decode(Job.self, from: data) } catch { fail("Arquivo de trabalho inválido: \(error)") }
-    let library = Store.cameraLibrary()
-    let features = FeatureCache.load(catalog: job.catalog)
-    var list = [PairPhoto]()
-    for p in job.photos {
-        let cached = p.path.flatMap { features.entries[$0] }
-        if let m = cached?.meta {
-            list.append(PairPhoto(photo: p, meta: p.adjusted(m), features: cached?.features))
-        } else if let t = p.captureTime, let model = p.cameraModel, !model.isEmpty {
-            list.append(PairPhoto(photo: p, meta: PhotoMeta(model: model, time: t + 978_307_200), features: cached?.features))
-        }
-    }
-    var out = CalibrationPairsOutput(reference: library.referenceModel)
-    if let reference = library.referenceModel {
-        let models = Set(list.map { $0.meta.model }).subtracting([reference]).sorted()
-        for model in models where job.options?.calibrationModel == nil || job.options?.calibrationModel == model {
-            let pairs = PairFinder.find(photos: list, reference: reference, model: model)
-            out.models.append(CalibrationModelCandidates(model: model, inLibrary: library.calibration(for: model) != nil,
-                                                         photos: list.filter { $0.meta.model == model }.count, pairs: pairs))
-        }
-        if !list.contains(where: { $0.meta.model == reference }) {
-            out.warnings.append("Nenhuma foto da câmera de referência (\(reference)) nestas pastas.")
-        }
-    } else {
-        out.warnings.append("A biblioteca não tem câmera de referência. Escolha uma no app Auri Edits.")
-    }
-    do { try encoder.encode(out).write(to: URL(fileURLWithPath: outPath), options: .atomic) }
-    catch { fail("Não consegui gravar \(outPath): \(error)") }
-    print("ok modelos=\(out.models.count) pares=\(out.models.map { $0.pairs.count }.reduce(0, +))")
-
 case "propagate":
     guard let jobPath = arg("--job", in: args), let outPath = arg("--out", in: args) else {
         fail("uso: auri-engine propagate --job job.json --out result.json")
@@ -214,6 +175,9 @@ case "propagate":
     try? Store.save(HistoryEntry(date: stamp, catalog: job.catalog, stats: result.stats, cameras: result.cameras,
                           warnings: result.warnings, errors: result.errors.count),
                     to: AuriPaths.history.appendingPathComponent("\(stamp).json"))
+    // Guarda só os últimos 50 resumos (a janela lê todos ao abrir).
+    let hist = ((try? FileManager.default.contentsOfDirectory(atPath: AuriPaths.history.path)) ?? []).filter { $0.hasSuffix(".json") }.sorted()
+    for old in hist.dropLast(50) { try? FileManager.default.removeItem(at: AuriPaths.history.appendingPathComponent(old)) }
     let s = result.stats
     print("ok fotos=\(s.targets) ancoras=\(s.anchors) alta=\(s.alta) media=\(s.media) baixa=\(s.baixa) erros=\(result.errors.count) tempo=\(String(format: "%.1f", s.seconds))s")
 

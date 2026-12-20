@@ -602,14 +602,20 @@ local function janela()
       return
     elseif acao == 'limparCache' then
       local msg = 'Vão para o Lixo (' .. Config.tamanho(r.total) .. '): medidas das fotos, registros das rodadas, ' ..
-        'As Shot guardado, histórico e arquivos temporários.\n\nFicam: a calibração das câmeras e os ajustes do motor.\n\n' ..
-        '⚠ Para analisar de novo, as fotos precisam estar sem edição (Revelação > Configurações > Redefinir). ' ..
+        'As Shot guardado, histórico e arquivos temporários.\n\nFicam: a calibração das câmeras, os ajustes do motor ' ..
+        'e as medidas das âncoras azuis deste projeto.\n\n' ..
+        '⚠ Para analisar de novo, as outras fotos precisam estar sem edição (Revelação > Configurações > Redefinir). ' ..
         'Outros projetos em andamento também precisam disso.'
       if LrDialogs.confirm('Limpar o cache do Auri Edits?', msg, 'Limpar cache', 'Cancelar') == 'ok' then
         local ids = {}
         for _, c in ipairs(r.cache or {}) do ids[#ids + 1] = c.id end
         local okL, erroL = true, nil
-        if #ids > 0 then okL, erroL = Config.gravar({ clearCache = ids }, catalog:getPath()) end
+        -- As medidas das âncoras azuis ficam: foto já editada não pode ser medida de novo.
+        local manter = {}
+        for _, p in pairs(porId or {}) do
+          if p.item and p.item.isAnchor and p.item.path then manter[#manter + 1] = p.item.path end
+        end
+        if #ids > 0 then okL, erroL = Config.gravar({ clearCache = ids, keepPaths = manter }, catalog:getPath()) end
         Config.limparTemporarios()
         if okL then
           aviso, corAviso = 'Cache limpo (' .. Config.tamanho(r.total) .. ' foram para o Lixo).', VERDE

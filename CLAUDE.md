@@ -17,7 +17,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 ## Compilar e testar
 
 - Xcode instalado. Sempre usar `--scratch-path "$HOME/Library/Caches/Auri Edits Build/<engine|engine-debug>"`
-  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (19 testes).
+  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (23 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
 - Não há Lua no Mac: conferir os .lua por balanço de blocos e sintaxe com cuidado.
 - O usuário instala e testa no Lightroom. **Não operar o Lightroom.**
 
@@ -45,8 +45,17 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 
 - Calibração = só o painel Calibração (RedHue, RedSaturation, ...). Nunca temperatura/tint.
   É universal: toda foto de câmera calibrada recebe o painel (EOS R é a referência; R8 e 6D têm valores).
+- Mesma sequência (mesma câmera, até 10 min): a âncora mais próxima no tempo ganha se estiver a até
+  0,75 da mais parecida e mantiver confiança alta (`Propagator.sequenceMargin`; caso EOSR1474).
+- Vizinhas: foto entre a anterior e a seguinte (mesma câmera, até 30 s) que usam a mesma âncora segue
+  essa âncora (`Propagator.neighborSeconds`; casos EOSR1457 e EOSR2388).
+- Exposição: compensa o brilho médio; quando foto e âncora têm brancos visíveis (topo do histograma entre
+  -0,5 e -0,03) e a mesma velocidade e abertura, a posição dos brancos só pode DIMINUIR a compensação
+  (véu, vestido). Nunca aumenta:
+  à noite o topo do histograma são as luzes. O ISO não chega ao motor (a prévia do LR não traz).
 - A âncora pode ser de qualquer câmera (a mais parecida; outra câmera tem penalidade `otherCameraPenalty`).
-- Mesma câmera: balanço de branco igual ao da âncora, relativo ao As Shot.
+- Mesma câmera e mesma cena (até 10 min, `sceneWindowSeconds`): copia o balanço de branco da âncora
+  (ignora os pulos do AWB; decisão do usuário em 20/12/2026). Mesma câmera em outro momento: relativo ao As Shot.
 - Outra câmera: temperatura × (As Shot alvo / As Shot âncora) e tint + (diferença de As Shot).
   Offsets medidos por pixel foram testados e rejeitados (ruído entre ambientes).
 - Painel: remove o da câmera da âncora (se ela já tinha) e soma o da câmera alvo.

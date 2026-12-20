@@ -30,6 +30,16 @@ public final class Propagator {
 
     // MARK: - Distância entre fotos
 
+    /// Quanto a âncora mais próxima no tempo pode ser menos parecida e ainda ganhar (medido no projeto teste:
+    /// cobre a EOSR1474, que ficava 0,55 atrás).
+    static let sequenceMargin = 0.75
+    /// Distância máxima até a foto anterior e a seguinte para a regra das vizinhas.
+    static let neighborSeconds = 30.0
+    /// Brancos abaixo disto (log2 do brilho do topo do histograma) não estão estourados.
+    static let whitesClipped = -0.03
+    /// Topo do histograma abaixo disto: a foto não tem brancos (escura), a regra não vale.
+    static let whitesMissing = -0.5
+
     func distance(_ t: Analyzed, _ a: Analyzed, useTime: Bool = true) -> Double {
         let s = settings
         let minutes = useTime ? abs(t.meta.time - a.meta.time) / 60 : 0
@@ -137,15 +147,47 @@ public final class Propagator {
         DispatchQueue.concurrentPerform(iterations: targets.count) { i in
             let t = targets[i]
             var best: (Double, Analyzed, Bool)?
+            var nearest: (dt: Double, d: Double, a: Analyzed)?
             for a in anchors {
                 let other = a.meta.model != t.meta.model
                 let d = distance(t, a) + (other ? settings.otherCameraPenalty : 0)
                 if best == nil || d < best!.0 { best = (d, a, other) }
+                let dt = abs(a.meta.time - t.meta.time)
+                if !other && dt <= settings.sceneWindowSeconds && (nearest == nil || dt < nearest!.dt) { nearest = (dt, d, a) }
+            }
+            // Na mesma sequência, a âncora mais próxima no tempo ganha, a menos que outra seja
+            // claramente mais parecida (evita fotos vizinhas pulando entre duas âncoras).
+            if let n = nearest, let b = best, n.a.photo.id != b.1.photo.id,
+               n.d - b.0 <= Propagator.sequenceMargin, n.d < settings.highConfidenceBelow {
+                best = (n.d, n.a, false)
             }
             guard let (score, a, other) = best else { return }
             let r = buildResult(target: t, anchor: a, score: score, otherCamera: other,
                                 anchorAsShot: anchorAsShot[a.photo.id], settings: s)
             lock.lock(); out[i] = r; lock.unlock()
+        }
+
+        // 4b. Vizinhas: foto entre duas da mesma câmera (a segundos) que usam a mesma âncora segue essa âncora
+        //     (casos EOSR1457 e EOSR2388: uma medida fora do padrão não faz a foto pular de âncora).
+        let anchorById = Dictionary(anchors.map { ($0.photo.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var used0 = [String: String]()   // id da foto → id da âncora (âncora usa ela mesma)
+        for a in anchors { used0[a.photo.id] = a.photo.id }
+        for r in out.compactMap({ $0 }) { used0[r.id] = r.anchorId }
+        let indexById = Dictionary(targets.indices.map { (targets[$0].photo.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (_, seq) in Dictionary(grouping: all.filter { used0[$0.photo.id] != nil }, by: { $0.meta.model }) {
+            let s0 = seq.sorted { $0.meta.time < $1.meta.time }
+            guard s0.count >= 3 else { continue }
+            for j in 1..<(s0.count - 1) {
+                let t = s0[j], p = s0[j - 1], n = s0[j + 1]
+                guard !t.photo.isAnchor, let i = indexById[t.photo.id], let cur = out[i],
+                      let x = used0[p.photo.id], x == used0[n.photo.id], x != cur.anchorId,
+                      t.meta.time - p.meta.time <= Propagator.neighborSeconds, n.meta.time - t.meta.time <= Propagator.neighborSeconds,
+                      let a = anchorById[x] else { continue }
+                // A âncora das vizinhas pode ser de outra câmera: aí o balanço de branco é convertido.
+                let other = a.meta.model != t.meta.model
+                out[i] = buildResult(target: t, anchor: a, score: distance(t, a) + (other ? settings.otherCameraPenalty : 0),
+                                     otherCamera: other, anchorAsShot: anchorAsShot[a.photo.id], settings: s)
+            }
         }
 
         // 5. Âncoras recebem o painel Calibração da própria câmera (só esses ajustes).
@@ -206,12 +248,26 @@ public final class Propagator {
         var dE = 0.0
         if s.adjustExposure {
             let k = s.exposureBase + s.exposureSameScene * near
-            dE = max(-s.exposureLimit, min(s.exposureLimit, k * (a.features.logmean - t.features.logmean)))
+            // Brancos visíveis nas duas (véu, vestido, céu sem estourar): a posição dos brancos no histograma
+            // não muda quando só aparece mais branco no quadro. Ela só pode DIMINUIR a compensação do brilho
+            // médio (à noite o topo do histograma são as luzes e aumentaria demais).
+            var diff = a.features.logmean - t.features.logmean
+            let hasWhites = { (f: Features) in f.p95 < Propagator.whitesClipped && f.p95 > Propagator.whitesMissing }
+            // Só com a mesma velocidade e abertura (e ISO, quando houver): câmera igual, luz provavelmente igual.
+            func same(_ x: Double?, _ y: Double?) -> Bool { guard let x, let y else { return x == nil && y == nil } ; return abs(x - y) <= 0.01 * max(x, y) }
+            let sameCamera = t.meta.shutter != nil && t.meta.fNumber != nil && same(t.meta.shutter, a.meta.shutter)
+                && same(t.meta.fNumber, a.meta.fNumber) && (t.meta.iso == nil || a.meta.iso == nil || same(t.meta.iso, a.meta.iso))
+            if sameCamera && hasWhites(a.features) && hasWhites(t.features) {
+                let w = a.features.p95 - t.features.p95
+                diff = (w * diff <= 0) ? 0 : (abs(w) < abs(diff) ? w : diff)
+            }
+            dE = max(-s.exposureLimit, min(s.exposureLimit, k * diff))
         }
         let baseExp = anc["Exposure2012"]?.number ?? 0
         out["Exposure2012"] = .number(round2(baseExp + dE))
 
-        // Balanço de branco: mantém a correção que você fez na âncora em relação ao As Shot,
+        // Balanço de branco: mesma câmera e mesma cena (até sceneWindowSeconds) copia o da âncora.
+        // Fora disso, mantém a correção que você fez na âncora em relação ao As Shot,
         // e entre cenas diferentes acompanha um pouco a cor da luz.
         // Âncora de outra câmera (v0.5.0): a correção vai relativa ao As Shot de cada câmera.
         // Nas suas âncoras do casamento teste, R8 no As Shot (5950/+5) e R no As Shot (5700/+14)
@@ -226,7 +282,11 @@ public final class Propagator {
                     ? (t.photo.temperature!, t.photo.tint!)
                     : asShot.entries[cacheKey(t.photo)].map { ($0.temperature, $0.tint) })
             let aAs = anchorAsShot ?? (otherCamera ? asShotOf(a) : nil)
-            if let ta = tAs, let aa = aAs {
+            if !otherCamera && dt <= s.sceneWindowSeconds {
+                // Mesma câmera e mesma cena: copia o da âncora (a luz é a mesma; ignora os "pulos" do AWB).
+                temp = aT
+                tint = aTi
+            } else if let ta = tAs, let aa = aAs {
                 temp = ta.0 * (aT / aa.0) * ratio
                 tint = ta.1 + (aTi - aa.1)
             } else {

@@ -72,8 +72,6 @@ public struct JobOptions: Codable {
     public var applyCameraCalibration: Bool?
     /// Sensibilidade da divisão em cenas, 1 (menos cenas) a 5 (mais cenas).
     public var sceneSensitivity: Int?
-    /// Calibração: modelo a calibrar (sem isso, todos os que não são a referência).
-    public var calibrationModel: String?
     public init(adjustExposure: Bool? = nil, applyCameraCalibration: Bool? = nil) {
         self.adjustExposure = adjustExposure; self.applyCameraCalibration = applyCameraCalibration
     }
@@ -170,5 +168,5 @@ public struct JobResult: Codable {
 }
 
 public enum AuriEngine {
-    public static let version = "0.6.5"
+    public static let version = "0.6.12"
 }

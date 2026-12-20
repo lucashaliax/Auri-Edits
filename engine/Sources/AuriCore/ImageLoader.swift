@@ -8,12 +8,14 @@ public enum ImageLoaderError: Error, CustomStringConvertible {
     case unreadable(String)
     case noMetadata(String)
     case unsupported(String)
+    case noPreview(String)
 
     public var description: String {
         switch self {
         case .unreadable(let p): return "Não consegui abrir o arquivo \(p)"
         case .noMetadata(let p): return "Arquivo sem data de captura: \(p)"
         case .unsupported(let p): return "Formato não suportado neste sistema: \(p)"
+        case .noPreview(let p): return "Sem prévia da câmera para medir (rode Analisar antes de editar): \(p)"
         }
     }
 }
@@ -60,37 +62,7 @@ public enum ImageLoader {
         #endif
     }
 
-    /// Imagem em RGB (sRGB), reduzida para o lado maior `maxSide`. Usada pelo app na calibração.
-    public static func loadRGB(path: String, maxSide: Int = 900) throws -> RGBImage {
-        if path.lowercased().hasSuffix(".ppm") { return try readPPM(path: path) }
-        #if canImport(ImageIO)
-        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { throw ImageLoaderError.unreadable(path) }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxSide,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-        ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { throw ImageLoaderError.unreadable(path) }
-        return try rgb(from: cg, path: path)
-        #else
-        throw ImageLoaderError.unsupported(path)
-        #endif
-    }
-
     #if canImport(ImageIO)
-    /// Converte de volta para CGImage (para mostrar na tela).
-    public static func cgImage(_ img: RGBImage) -> CGImage? {
-        var rgba = [UInt8](repeating: 255, count: img.width * img.height * 4)
-        for i in 0..<(img.width * img.height) {
-            rgba[i * 4] = img.pixels[i * 3]; rgba[i * 4 + 1] = img.pixels[i * 3 + 1]; rgba[i * 4 + 2] = img.pixels[i * 3 + 2]
-        }
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
-        return CGImage(width: img.width, height: img.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: img.width * 4,
-                       space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-    }
-
     static func meta(source src: CGImageSource, path: String) throws -> PhotoMeta {
         let props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
         let exif = (props[kCGImagePropertyExifDictionary] as? [CFString: Any]) ?? [:]
@@ -139,7 +111,9 @@ public enum ImageLoader {
             }
             if let b = best, let cg = CGImageSourceCreateThumbnailAtIndex(b.1, 0, thumbOpts as CFDictionary) { return cg }
         }
-        // Outros formatos (JPEG, HEIC, DNG...): o próprio ImageIO reduz.
+        // Só arquivos já revelados (JPEG, HEIC, TIFF...). RAW sem prévia grande não é revelado pelo macOS.
+        let developed = ["jpg", "jpeg", "heic", "heif", "tif", "tiff", "png"]
+        guard developed.contains(URL(fileURLWithPath: path).pathExtension.lowercased()) else { throw ImageLoaderError.noPreview(path) }
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else { throw ImageLoaderError.unreadable(path) }
         return cg
     }

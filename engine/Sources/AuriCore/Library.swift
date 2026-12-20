@@ -225,21 +225,6 @@ public enum AuriPaths {
     }
     public static var asShotCache: URL { supportDirectory.appendingPathComponent("as-shot.json") }
     public static var history: URL { supportDirectory.appendingPathComponent("history", isDirectory: true) }
-    /// Pares gerados pelo plugin para calibrar câmeras (uma pasta por modelo).
-    public static var calibration: URL { supportDirectory.appendingPathComponent("calibracao", isDirectory: true) }
-    public static func calibrationFolder(model: String) -> URL {
-        calibration.appendingPathComponent(safeName(model), isDirectory: true)
-    }
-    /// Mesmo critério do plugin (Lua: gsub('[^%w]+', '-')).
-    public static func safeName(_ s: String) -> String {
-        var out = "", lastDash = false
-        for u in s.unicodeScalars {
-            let isAlnum = (u.value >= 48 && u.value <= 57) || (u.value >= 65 && u.value <= 90) || (u.value >= 97 && u.value <= 122)
-            if isAlnum { out.unicodeScalars.append(u); lastDash = false }
-            else if !lastDash { out += "-"; lastDash = true }
-        }
-        return out
-    }
 }
 
 public enum Store {
@@ -265,6 +250,8 @@ public enum Store {
             if lib.migrateToPanelOnly(date: f.string(from: Date())) { try? save(lib, to: AuriPaths.cameras) }
             return lib
         }
+        // Arquivo existe mas não dá para ler (erro de digitação, iCloud sincronizando): nunca grava por cima.
+        if FileManager.default.fileExists(atPath: AuriPaths.cameras.path) { return .defaults }
         try? save(CameraLibrary.defaults, to: AuriPaths.cameras)
         return .defaults
     }
@@ -277,7 +264,11 @@ public enum Store {
 
     public static func engineSettings() -> EngineSettings {
         AuriPaths.migrateConfigIfNeeded()
-        if let s = load(EngineSettings.self, from: AuriPaths.settings), s.version >= EngineSettings.currentVersion { return s }
+        if let s = load(EngineSettings.self, from: AuriPaths.settings) {
+            if s.version >= EngineSettings.currentVersion { return s }
+        } else if FileManager.default.fileExists(atPath: AuriPaths.settings.path) {
+            return EngineSettings()   // ilegível: usa os padrões sem gravar por cima
+        }
         try? save(EngineSettings(), to: AuriPaths.settings)
         return EngineSettings()
     }

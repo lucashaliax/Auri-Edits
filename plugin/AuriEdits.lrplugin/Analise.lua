@@ -12,7 +12,6 @@ local LrPathUtils = import 'LrPathUtils'
 local LrFileUtils = import 'LrFileUtils'
 local LrExportSession = import 'LrExportSession'
 
-local Json = require 'Json'
 local Engine = require 'Engine'
 local Comum = require 'Comum'
 local plural = Comum.plural

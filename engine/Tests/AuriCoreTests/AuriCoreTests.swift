@@ -45,6 +45,94 @@ final class AuriCoreTests: XCTestCase {
         XCTAssertFalse(t.calibrated)
     }
 
+    // EOSR1457/EOSR2388: foto entre duas vizinhas que usam a mesma âncora segue essa âncora.
+    func testNeighborsPullOutlierToTheirAnchor() {
+        func f(_ rb: Double) -> Features { Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }
+        let a1 = JobPhoto(id: "a1", isAnchor: true, settings: ["Tint": .number(30), "Temperature": .number(5987)], meta: PhotoMeta(model: "Canon EOS R", time: -5), features: f(0.2))
+        let a2 = JobPhoto(id: "a2", isAnchor: true, settings: ["Tint": .number(17), "Temperature": .number(5919)], meta: PhotoMeta(model: "Canon EOS R", time: 300), features: f(1.2))
+        let p = JobPhoto(id: "p", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 0), features: f(0.2))
+        let m = JobPhoto(id: "m", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 10), features: f(1.2))
+        let n = JobPhoto(id: "n", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 20), features: f(0.2))
+        let r = Propagator(settings: EngineSettings(), library: .defaults)
+            .run(job: Job(photos: [a1, a2, p, m, n])) { _ in throw ImageLoaderError.unsupported("") }
+        XCTAssertEqual(r.results.first { $0.id == "m" }?.anchorId, "a1")
+    }
+
+    // EOSR0855: a âncora das vizinhas é de outra câmera; a foto do meio converte o balanço de branco.
+    func testNeighborsAnchorFromOtherCameraIsMarkedOtherCamera() {
+        func f(_ rb: Double) -> Features { Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }
+        let a1 = JobPhoto(id: "a1", isAnchor: true, settings: ["Tint": .number(14), "Temperature": .number(5700)], meta: PhotoMeta(model: "Canon EOS R", time: -5), features: f(0.2))
+        let a2 = JobPhoto(id: "a2", isAnchor: true, settings: ["Tint": .number(5), "Temperature": .number(6119)], meta: PhotoMeta(model: "Canon EOS R8", time: 300), features: f(1.2))
+        let p = JobPhoto(id: "p", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R8", time: 0), features: f(0.2))
+        let m = JobPhoto(id: "m", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R8", time: 10), features: f(1.2))
+        let n = JobPhoto(id: "n", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R8", time: 20), features: f(0.2))
+        let r = Propagator(settings: EngineSettings(), library: .defaults)
+            .run(job: Job(photos: [a1, a2, p, m, n])) { _ in throw ImageLoaderError.unsupported("") }
+        let mid = r.results.first { $0.id == "m" }
+        XCTAssertEqual(mid?.anchorId, "a1")
+        XCTAssertEqual(mid?.otherCamera, true)
+    }
+
+    // Calibração ilegível (iCloud sincronizando, erro de digitação): o motor não grava os padrões por cima.
+    func testUnreadableCalibrationIsNotOverwritten() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auri-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir); unsetenv("AURI_CONFIG_DIR"); unsetenv("AURI_SUPPORT_DIR") }
+        setenv("AURI_CONFIG_DIR", dir.path, 1); setenv("AURI_SUPPORT_DIR", dir.path, 1)
+        let broken = Data("{ \"cameras\": [ quebrado".utf8)
+        for name in ["cameras.json", "settings.json"] { try broken.write(to: dir.appendingPathComponent(name)) }
+        XCTAssertEqual(Store.cameraLibrary(), .defaults)
+        XCTAssertEqual(Store.engineSettings(), EngineSettings())
+        for name in ["cameras.json", "settings.json"] {
+            XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(name)), broken)
+        }
+    }
+
+    // Sequência do véu: mais branco no quadro, brancos no mesmo lugar do histograma → exposição da âncora.
+    func testWhitesInHistogramLimitExposureCompensation() {
+        func f(_ logmean: Double, _ p95: Double) -> Features { Features(logmean: logmean, p5: -5, p50: -2, p95: p95, clip: 0.03, rb: 0.1, gm: 0.1, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }
+        let a = JobPhoto(id: "a", isAnchor: true, settings: ["Exposure2012": .number(0.62)], meta: PhotoMeta(model: "Canon EOS R", time: 0, shutter: 1.0 / 2500, fNumber: 1.4), features: f(-2.67, -0.15))
+        let veil = JobPhoto(id: "v", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 30, shutter: 1.0 / 2500, fNumber: 1.4), features: f(-1.5, -0.15))
+        let r = Propagator(settings: EngineSettings(), library: .defaults)
+            .run(job: Job(photos: [a, veil])) { _ in throw ImageLoaderError.unsupported("") }
+        XCTAssertEqual(r.results.first { $0.id == "v" }?.settings["Exposure2012"]?.number, 0.62)
+    }
+
+    // EOSR1474: na mesma sequência, a âncora mais próxima no tempo ganha se for quase tão parecida.
+    func testNearestAnchorInSequenceWins() {
+        func f(_ rb: Double) -> Features { Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }
+        let a1 = JobPhoto(id: "a1", isAnchor: true, settings: ["Temperature": .number(5987), "Tint": .number(30)],
+                          meta: PhotoMeta(model: "Canon EOS R", time: 0), features: f(0.2))
+        let a2 = JobPhoto(id: "a2", isAnchor: true, settings: ["Temperature": .number(5919), "Tint": .number(17)],
+                          meta: PhotoMeta(model: "Canon EOS R", time: 50), features: f(0.45))
+        let close = JobPhoto(id: "c", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 8), features: f(0.4))
+        let unlike = JobPhoto(id: "u", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 8), features: f(1.2))
+        let r = Propagator(settings: EngineSettings(), library: .defaults)
+            .run(job: Job(photos: [a1, a2, close, unlike])) { _ in throw ImageLoaderError.unsupported("") }
+        XCTAssertEqual(r.results.first { $0.id == "c" }?.anchorId, "a1")
+        XCTAssertEqual(r.results.first { $0.id == "u" }?.anchorId, "a2") // a1 ficaria sem confiança alta
+    }
+
+    // Câmera em AWB: na mesma cena copia o balanço da âncora; em outro momento segue o As Shot da foto.
+    func testAutoWhiteBalanceSameSceneCopiesAnchor() {
+        let feat = Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: 0.2, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16))
+        let anchor = JobPhoto(id: "a", isAnchor: true, settings: ["Temperature": .number(5919), "Tint": .number(17), "WhiteBalance": .string("Custom")],
+                              whiteBalance: "Custom", temperature: 5919, tint: 17,
+                              meta: PhotoMeta(model: "Canon EOS R", time: 0), features: feat)
+        let anchorAsShot = JobPhoto(id: "s", isAnchor: false, whiteBalance: "As Shot", temperature: 5700, tint: 14,
+                                    meta: PhotoMeta(model: "Canon EOS R", time: -5), features: feat)
+        let near = JobPhoto(id: "n", isAnchor: false, whiteBalance: "As Shot", temperature: 6100, tint: 20,
+                            meta: PhotoMeta(model: "Canon EOS R", time: 30), features: feat)
+        let later = JobPhoto(id: "l", isAnchor: false, whiteBalance: "As Shot", temperature: 6100, tint: 20,
+                             meta: PhotoMeta(model: "Canon EOS R", time: 1800), features: feat)
+        let r = Propagator(settings: EngineSettings(), library: .defaults)
+            .run(job: Job(photos: [anchor, anchorAsShot, near, later])) { _ in throw ImageLoaderError.unsupported("") }
+        let n = r.results.first { $0.id == "n" }!, l = r.results.first { $0.id == "l" }!
+        XCTAssertEqual(n.settings["Temperature"]?.number, 5919)
+        XCTAssertEqual(n.settings["Tint"]?.number, 17)
+        XCTAssertEqual(l.settings["Tint"]?.number, 23) // 20 + (17 − 14)
+    }
+
     // Casos dos exports "Calibration test/v 0.4.0" (IMG_7174 → IMG_7177): R8 copiando âncora R8.
     // v0.5.0: balanço de branco igual ao da âncora; painel Calibração da R8 sempre.
     func testSameCameraKeepsWhiteBalanceAndGetsPanel() {
@@ -182,70 +270,30 @@ final class AuriCoreTests: XCTestCase {
         XCTAssertTrue(out2.suggestedIds[0].hasPrefix("g"))
     }
 
-    // MARK: - Calibração
-
-    /// Imagem sintética: metade branca (neutra clara), um quarto pele, um quarto cinza escuro.
-    func synthetic(whiteA: Double, whiteB: Double, skinHueShift: Double, skinChroma: Double = 28) -> RGBImage {
-        let w = 40, h = 40
-        var px = [UInt8]()
-        let skinH = (52.0 + skinHueShift) * .pi / 180
-        for y in 0..<h { for x in 0..<w {
-            // brilho variando um pouco, como numa foto (evita erro de arredondamento de 8 bits)
-            let v = Double((x * 7 + y * 3) % 23) / 22 - 0.5
-            let c: (UInt8, UInt8, UInt8)
-            if y < h / 2 { c = ColorMath.rgb(85 + 10 * v, whiteA, whiteB) }
-            else if y < 3 * h / 4 { c = ColorMath.rgb(65 + 16 * v, skinChroma * cos(skinH) + whiteA, skinChroma * sin(skinH) + whiteB) }
-            else { c = ColorMath.rgb(30 + 10 * v, whiteA * 0.4, whiteB * 0.4) }
-            px += [c.0, c.1, c.2]
-        } }
-        return RGBImage(width: w, height: h, pixels: px)
+    func testSameMomentSameLookNeedsOneSuggestionForBothCameras() {
+        // R e R8 no mesmo momento e mesma luz: a sugestão de uma câmera cobre a outra (como no Propagar).
+        let look = Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: 0.2, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16))
+        var photos = [JobPhoto]()
+        for i in 0..<20 {
+            photos.append(JobPhoto(id: "r\(i)", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: Double(i * 30)), features: look))
+            photos.append(JobPhoto(id: "g\(i)", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R8", time: Double(i * 30 + 10)), features: look))
+        }
+        let out = Propagator(settings: EngineSettings(), library: .defaults)
+            .scenes(job: Job(photos: photos), analyze: { _ in throw ImageLoaderError.unsupported("") }, options: SceneOptions())
+        XCTAssertEqual(out.scenes.count, 2)
+        XCTAssertEqual(out.suggestedIds.count, 1)
+        for s in out.scenes { XCTAssertEqual(s.uncovered, 0) }
     }
 
-    func testCalibrationEstimateLikeR8() {
-        let ref = synthetic(whiteA: 0, whiteB: 2, skinHueShift: 0)
-        let new = synthetic(whiteA: 1.8, whiteB: 0.9, skinHueShift: -4)
-        let m = PairMeasurement.measure(ref: ref, new: new)
-        XCTAssertTrue(m.usableWhites && m.usableWarm)
-        XCTAssertEqual(m.deltaA, 1.8, accuracy: 0.4)
-        XCTAssertEqual(m.deltaB, -1.1, accuracy: 0.4)
-        XCTAssertEqual(m.deltaHue, -4, accuracy: 1.2)
-        let e = CalibrationEstimator.estimate(applied: .zero, pairs: [m, m, m])!
-        // v0.4.1: só o painel Calibração; temperatura e tint nunca são propostos.
-        XCTAssertEqual(e.proposed.tintOffset, 0)
-        XCTAssertEqual(e.proposed.temperatureScale, 1)
-        XCTAssertEqual(e.proposed.adjustment("RedHue"), 6, accuracy: 2)
-        XCTAssertFalse(e.withinTolerance)
-        XCTAssertEqual(e.quality, .boa)
-
-        // Simulando a correção na imagem da câmera nova, a diferença some.
-        let fixed = CalibrationPreview.simulate(new, from: .zero, to: e.proposed)
-        let m2 = PairMeasurement.measure(ref: ref, new: fixed)
-        XCTAssertEqual(m2.deltaHue, 0, accuracy: 1.5)
-        // Rodada seguinte, já com os valores aplicados: pede só um retoque.
-        let e2 = CalibrationEstimator.estimate(applied: e.proposed, pairs: [m2])!
-        XCTAssertEqual(e2.proposed.adjustment("RedHue"), e.proposed.adjustment("RedHue"), accuracy: 2)
-        XCTAssertEqual(e2.quality, .fraca) // um par só
-    }
-
-    func testIdenticalCamerasNeedNothing() {
-        let img = synthetic(whiteA: 0.5, whiteB: 3, skinHueShift: 0)
-        let e = CalibrationEstimator.estimate(applied: .zero, pairs: [PairMeasurement.measure(ref: img, new: img)])!
-        XCTAssertTrue(e.withinTolerance)
-        XCTAssertEqual(e.proposed.tintOffset, 0)
-        XCTAssertEqual(e.proposed.temperatureScale, 1)
-    }
-
-    func testRoundFileFromLua() throws {
-        let json = """
-        {"version":1,"model":"Canon EOS R6","reference":"Canon EOS R","round":2,"date":"2026-12-19T10:00:00",
-         "applied":{"temperatureScale":1.02,"tintOffset":-3,"adjustments":[]},
-         "pairs":[{"ref":{"name":"EOSR1.CR3","render":"EOSR1.jpg"},"new":{"name":"IMG1.CR3","render":"IMG1.jpg"},"seconds":4}]}
-        """
-        let r = try JSONDecoder().decode(CalibrationRound.self, from: Data(json.utf8))
-        XCTAssertEqual(r.applied.tintOffset, -3)
-        XCTAssertTrue(r.applied.adjustments.isEmpty)
-        XCTAssertEqual(r.pairs.count, 1)
-        XCTAssertEqual(AuriPaths.safeName("Canon EOS R6 Mark II"), "Canon-EOS-R6-Mark-II")
+    func testSceneCoverageUsesPropagateTimeAndHighConfidence() {
+        // Mesma aparência, 40 minutos de sequência: o tempo pesa como no Propagar, então uma âncora só não basta.
+        let look = Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: 0.2, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16))
+        let photos = (0..<40).map { JobPhoto(id: "r\($0)", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: Double($0 * 60)), features: look) }
+        let out = Propagator(settings: EngineSettings(), library: .defaults)
+            .scenes(job: Job(photos: photos), analyze: { _ in throw ImageLoaderError.unsupported("") }, options: SceneOptions())
+        // Uma âncora no meio não deixa as fotos das pontas (a ~20 min) com confiança alta.
+        XCTAssertEqual(out.suggestedIds.count, 1)
+        XCTAssertGreaterThan(out.scenes.reduce(0) { $0 + $1.uncovered }, 0)
     }
 
     func testOldLibraryStillLoads() throws {
@@ -270,22 +318,6 @@ final class AuriCoreTests: XCTestCase {
         XCTAssertFalse(lib.migrateToPanelOnly(date: "2026-12-19")) // não migra duas vezes
     }
 
-    func testPairFinderPicksSimultaneousShotsFromDifferentMoments() {
-        var photos = [PairPhoto]()
-        for i in 0..<20 {
-            let t = Double(i) * 60
-            photos.append(PairPhoto(photo: JobPhoto(id: "r\(i)", name: "EOSR\(i)", isAnchor: false), meta: PhotoMeta(model: "Canon EOS R", time: t), features: nil))
-            photos.append(PairPhoto(photo: JobPhoto(id: "n\(i)", name: "IMG\(i)", isAnchor: false), meta: PhotoMeta(model: "Canon EOS R6", time: t + 5), features: nil))
-        }
-        photos.append(PairPhoto(photo: JobPhoto(id: "far", isAnchor: false), meta: PhotoMeta(model: "Canon EOS R6", time: 5000), features: nil))
-        let pairs = PairFinder.find(photos: photos, reference: "Canon EOS R", model: "Canon EOS R6", maxPairs: 6, minGapSeconds: 90)
-        XCTAssertEqual(pairs.count, 6)
-        XCTAssertFalse(pairs.contains { $0.newId == "far" })
-        XCTAssertTrue(pairs.allSatisfy { $0.seconds == 5 })
-    }
-}
-
-final class HistoryTests: XCTestCase {
     func testHistoryDateAndOldFormat() throws {
         let json = #"{"date":"2026-12-18T21-40-05Z","catalog":"/x/Temporary.lrcat","stats":{"targets":10,"alta":8},"cameras":[],"warnings":[],"errors":0}"#
         let e = try JSONDecoder().decode(HistoryEntry.self, from: Data(json.utf8))

@@ -6,19 +6,14 @@ Propagacao.lua: aplica em cada foto a edição da âncora (rótulo azul) mais pa
 3. Aplica os ajustes, marca amarelo/vermelho o que merece revisão e monta a coleção de revisão.
 ]]
 
-local LrApplication = import 'LrApplication'
 local LrTasks = import 'LrTasks'
 local LrDialogs = import 'LrDialogs'
 local LrProgressScope = import 'LrProgressScope'
-local LrPathUtils = import 'LrPathUtils'
-local LrFileUtils = import 'LrFileUtils'
 local LrFunctionContext = import 'LrFunctionContext'
 local LrBinding = import 'LrBinding'
 local LrView = import 'LrView'
 local LrPrefs = import 'LrPrefs'
-local LrDate = import 'LrDate'
 
-local Json = require 'Json'
 local Engine = require 'Engine'
 local Comum = require 'Comum'
 
