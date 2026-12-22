@@ -19,8 +19,8 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 ## Compilar e testar
 
 - Xcode instalado. Sempre usar `--scratch-path "$HOME/Library/Caches/Auri Edits Build/<engine|engine-debug>"`
-  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (28 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
-- Lua: `testes/simulador/rodar.sh` roda a janela inteira num Lightroom de mentira (com a Lua do próprio
+  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (33 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
+- Lua: `simulador/rodar.sh` roda a janela inteira num Lightroom de mentira (com a Lua do próprio
   Lightroom e o motor de verdade, em pastas isoladas) e gera o desenho das telas em HTML. Rodar a cada mudança nos .lua.
 - O usuário instala e testa no Lightroom. **Não operar o Lightroom.**
 
@@ -40,7 +40,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
   próprio Lightroom (Analisar, antes de editar). Foto já editada ou azul não é medida de novo.
 - Âncora = rótulo azul. O plugin só grava nas âncoras as chaves do painel Calibração.
 - Antes de mandar versão nova, conferir contra o resultado aprovado
-  (`python3 reg.py` em `testes/simulador`: motor aprovado × motor novo, tem que dar 0 diferentes).
+  (`python3 reg.py` em `simulador`: motor aprovado × motor novo, tem que dar 0 diferentes; a referência fica em `testes/regressao`).
 - Textos para o usuário: "projeto", nunca "casamento". Interface com cara de produto acabado,
   janela de largura fixa (texto quebrado é medido por `linhasPara`).
 - Commit e push só quando o usuário pedir. Não colocar dados de clientes no repositório.
@@ -61,6 +61,8 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 - Mesma câmera e mesma cena (até 10 min, `sceneWindowSeconds`): copia o balanço de branco da âncora
   (ignora os pulos do AWB; decisão do usuário em 20/12/2026). Mesma câmera em outro momento: relativo ao As Shot.
 - Outra câmera: temperatura × (As Shot alvo / As Shot âncora) e tint + (diferença de As Shot).
+  O plugin não consegue ler o As Shot de foto sem edição: o motor lê do JPEG da prévia, no Preparar (v1.0.1,
+  `AsShotCache.Entry.preview`). Esse valor **nunca** entra entre fotos da mesma câmera: traria de volta os pulos do AWB.
   Offsets medidos por pixel foram testados e rejeitados (ruído entre ambientes).
 - Painel: remove o da câmera da âncora (se ela já tinha) e soma o da câmera alvo. Vale por controle:
   âncora só com RedHue mexido ainda recebe o RedSaturation (`Propagator.isSet`).
@@ -71,6 +73,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
   atualizada a cada Propagar: saem as fotos da rodada, entram as de confiança média/baixa e as que falharam.
 - Rejeitadas (bandeira preta) ficam fora de tudo (`Comum.coletar`).
 - Propagar pergunta toda vez se mantém as fotos corrigidas à mão (`PropagatedRecord.isManual`).
+  Foto editada à mão que nunca passou pelo Propagar também conta (v1.0.1); depois de Limpar cache, todas as editadas contam.
 - Menu Propagar: edita só as selecionadas, com as âncoras do projeto inteiro.
 - Cena = mesmo lugar e mesma luz, em sequência; pose, pessoas e enquadramento não abrem cena.
   Vêm da coleção "Início de cena" (`Job.sceneStarts`, `SceneLines`), que o Analisar só preenche se o projeto não tiver marcas.

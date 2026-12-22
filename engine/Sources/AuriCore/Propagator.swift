@@ -6,7 +6,15 @@ public typealias PhotoAnalyzer = (JobPhoto) throws -> (PhotoMeta, Features)
 /// Balanço de branco "As Shot" visto pelo Lightroom, guardado entre execuções
 /// (depois da primeira rodada as fotos já não estão mais em As Shot).
 public struct AsShotCache: Codable {
-    public struct Entry: Codable { public var temperature: Double; public var tint: Double; public var model: String }
+    public struct Entry: Codable {
+        public var temperature: Double; public var tint: Double; public var model: String
+        /// true = lido da prévia no Preparar. Só serve para converter entre câmeras: entre fotos da mesma
+        /// câmera ele traria de volta os pulos do balanço automático.
+        public var preview: Bool?
+        public init(temperature: Double, tint: Double, model: String, preview: Bool? = nil) {
+            self.temperature = temperature; self.tint = tint; self.model = model; self.preview = preview
+        }
+    }
     public var entries: [String: Entry] = [:]
     public init() {}
 }
@@ -105,7 +113,7 @@ public final class Propagator {
 
         // 3. Âncoras coloridas.
         let anchorsAll = all.filter { $0.photo.isAnchor && $0.photo.settings != nil }
-        let anchors = anchorsAll.filter { !(($0.photo.settings?["ConvertToGrayscale"]?.bool) ?? false) }
+        let anchors = anchorsAll.filter { !$0.photo.isBlackAndWhite }
         let targets = all.filter { !$0.photo.isAnchor }
         result.stats.anchors = anchors.count
         result.stats.blackAndWhiteAnchors = anchorsAll.count - anchors.count
@@ -118,11 +126,13 @@ public final class Propagator {
             CameraCount(model: m, photos: camCount[m]!.0, anchors: camCount[m]!.1, inLibrary: library.calibration(for: m) != nil)
         }
         for c in result.cameras where !c.inLibrary {
-            result.warnings.append("Câmera fora da biblioteca: \(c.model) (\(c.photos) fotos). Ela foi editada sem calibração.")
+            result.warnings.append("Câmera fora da biblioteca: \(c.model) (\(plural(c.photos, "foto", "fotos"))). Ela foi editada sem calibração.")
         }
 
         if anchors.isEmpty {
-            result.warnings.append("Nenhuma âncora encontrada. Marque as fotos editadas com rótulo azul.")
+            result.warnings.append(anchorsAll.isEmpty ? "Nenhuma foto-guia pôde ser lida. Marque as fotos editadas com rótulo azul."
+                                   : "Todas as fotos-guia estão em preto e branco. Marque de azul pelo menos uma foto colorida.")
+            result.attention = true
             result.stats.withoutAnchor = targets.count
             result.stats.seconds = Date().timeIntervalSince(start)
             return result
@@ -131,7 +141,7 @@ public final class Propagator {
         // As Shot de cada âncora: guardado, ou da foto em As Shot mais próxima no tempo da mesma câmera.
         var anchorAsShot = [String: (Double, Double)]()
         for a in anchors {
-            if let e = asShot.entries[cacheKey(a.photo)] { anchorAsShot[a.photo.id] = (e.temperature, e.tint); continue }
+            if let e = asShot.entries[cacheKey(a.photo)], e.preview != true { anchorAsShot[a.photo.id] = (e.temperature, e.tint); continue }
             let near = all.filter { $0.meta.model == a.meta.model && $0.photo.isAsShot && $0.photo.temperature != nil && $0.photo.tint != nil }
                 .min { abs($0.meta.time - a.meta.time) < abs($1.meta.time - a.meta.time) }
             if let n = near { anchorAsShot[a.photo.id] = (n.photo.temperature!, n.photo.tint!) }
@@ -227,6 +237,11 @@ public final class Propagator {
             if r.otherCamera { result.stats.otherCamera += 1 }
             if r.otherScene { result.stats.otherScene += 1 }
         }
+        let raw = result.results.filter { $0.whiteBalanceNotConverted == true }.count
+        if raw > 0 {
+            result.warnings.append(plural(raw, "foto usou", "fotos usaram") + " foto-guia de outra câmera sem converter o balanço de branco, porque o projeto não foi preparado antes de editar (ou foi em uma versão antiga). Confira a cor.")
+            result.attention = true
+        }
         result.stats.anchorsUsed = used.count
         result.stats.seconds = Date().timeIntervalSince(start)
         return result
@@ -288,12 +303,13 @@ public final class Propagator {
         let ancT = anc["Temperature"]?.number ?? anc["CustomTemperature"]?.number
         let ancTint = anc["Tint"]?.number ?? anc["CustomTint"]?.number
         var temp: Double?, tint: Double?
+        var notConverted: Bool?
         if let aT = ancT, let aTi = ancTint {
             let tAs: (Double, Double)? = otherCamera ? asShotOf(t)
                 : (t.photo.isAsShot && t.photo.temperature != nil && t.photo.tint != nil
                     ? (t.photo.temperature!, t.photo.tint!)
-                    : asShot.entries[cacheKey(t.photo)].map { ($0.temperature, $0.tint) })
-            let aAs = anchorAsShot ?? (otherCamera ? asShotOf(a) : nil)
+                    : asShot.entries[cacheKey(t.photo)].flatMap { $0.preview == true ? nil : ($0.temperature, $0.tint) })
+            let aAs = otherCamera ? asShotOf(a) : anchorAsShot
             if !otherCamera && (sameScene ?? (dt <= s.sceneWindowSeconds)) {
                 // Mesma câmera e mesma cena: copia o da âncora (a luz é a mesma; ignora os "pulos" do AWB).
                 temp = aT
@@ -304,6 +320,7 @@ public final class Propagator {
             } else {
                 temp = aT * ratio
                 tint = aTi
+                if otherCamera { notConverted = true }
             }
         }
 
@@ -332,9 +349,13 @@ public final class Propagator {
 
         return PhotoResult(id: t.photo.id, name: t.photo.displayName, anchorId: a.photo.id, anchorName: a.photo.displayName,
                            confidence: sameScene == false && confidence(score, s) == .alta ? .media : confidence(score, s), score: round2(score), exposureDelta: round2(dE * 1000) / 1000,
-                           calibrated: calibrated, otherCamera: otherCamera, otherScene: sameScene == false, settings: out)
+                           calibrated: calibrated, otherCamera: otherCamera, otherScene: sameScene == false,
+                           whiteBalanceNotConverted: notConverted, settings: out)
     }
 }
+
+/// "1 foto", "3 fotos".
+public func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
 
 func round2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 

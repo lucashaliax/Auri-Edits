@@ -16,9 +16,6 @@ public struct SceneOptions {
     /// No máximo uma âncora sugerida a cada N fotos da cena (mais uma).
     public var photosPerExtraAnchor = 50
     public var maxPerScene = 5
-    /// Nota abaixo da qual a foto já fica bem servida por uma âncora.
-    /// nil = a mesma da confiança alta do Propagar (highConfidenceBelow).
-    public var coverBelow: Double?
     public init() {}
 
     /// Fator das sensibilidades 1...5 (3 = padrão): menor fator, mais cortes.
@@ -45,20 +42,16 @@ public struct ScenesOutput: Codable {
     public var measured = 0
     public var measuredByLightroom = 0
     public var unmeasured = 0
-    /// Fotos sem medida guardada (o passo Analisar mede estas).
+    /// Fotos sem medida guardada (o passo Preparar mede estas).
     public var unmeasuredIds: [String] = []
     public var anchors = 0
     public var sensitivity = 3
     public var scenes: [SceneResult] = []
     public var suggestedIds: [String] = []
-    public var scenesNeedingAnchor = 0
-    public var scenesCovered = 0
     /// As cenas vieram das marcas do usuário (Job.sceneStarts).
     public var marked = false
     /// Cenas com foto para editar e nenhuma âncora dentro delas.
     public var scenesWithoutAnchor = 0
-    /// Fotos em cenas pequenas demais para sugerir âncora e sem cobertura.
-    public var smallUncovered = 0
     /// Âncoras que ainda têm a curva copiada de outra âncora numa propagação anterior.
     public var inheritedAnchors: [String] = []
     public init() {}
@@ -147,13 +140,14 @@ extension Propagator {
         out.unmeasured = out.photos - all.count
         let measuredIds = Set(all.map { $0.photo.id })
         out.unmeasuredIds = job.photos.map { $0.id }.filter { !measuredIds.contains($0) }
-        let anchors = all.filter { $0.photo.isAnchor }
+        // Mesma regra do Propagar: âncora em preto e branco não atende a cena.
+        let anchors = all.filter { $0.photo.isAnchor && !$0.photo.isBlackAndWhite }
         out.anchors = anchors.count
 
         let byCam = Dictionary(grouping: all, by: { $0.body })
         let marks = SceneLines(job.sceneStarts ?? [])
         out.marked = marks != nil
-        let cover = o.coverBelow ?? settings.highConfidenceBelow
+        let cover = settings.highConfidenceBelow
 
         // Cenas de todas as câmeras em ordem de horário: a sugestão de uma câmera já conta como
         // âncora para a cena da outra câmera no mesmo momento.
@@ -207,8 +201,6 @@ extension Propagator {
             }
             let uncovered = seg.indices.filter { best[$0] >= cover }.count
             let anchorIds = seg.filter { $0.photo.isAnchor }.map { $0.photo.id }
-            if !suggested.isEmpty { out.scenesNeedingAnchor += 1 } else if uncovered < o.minGroup { out.scenesCovered += 1 }
-            if suggested.isEmpty && uncovered >= 1 && seg.count < o.minGroup * 2 { out.smallUncovered += uncovered }
             out.scenes.append(SceneResult(id: id, camera: cam, start: seg.first!.meta.time, end: seg.last!.meta.time,
                                           count: seg.count, firstName: seg.first!.photo.displayName, lastName: seg.last!.photo.displayName,
                                           photoIds: seg.map { $0.photo.id }, anchorIds: anchorIds,

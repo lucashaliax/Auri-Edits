@@ -22,7 +22,9 @@ prefs.sensibilidadeCenas = math.max(2, math.min(4, prefs.sensibilidadeCenas or 3
 function Passos.cenas(catalog, fotos, ui)
   local prog = Comum.progresso(ui, 'lendo o projeto')
   local res, porId, n = Cenas.calcular(catalog, fotos, prefs.sensibilidadeCenas, prog)
+  local cancelou = prog:isCanceled()
   prog:done()
+  if cancelou then return nil, 'Cancelado.' end
   return res, porId, n
 end
 
@@ -32,7 +34,7 @@ end
 -- Devolve (texto do resultado, ok, aviso): aviso = só o que a pessoa precisa saber mesmo dando certo.
 function Passos.analisar(catalog, fotos, soSelecionadas, ui)
   local res, porId = Passos.cenas(catalog, fotos, ui)
-  if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
+  if not res then return porId, false end
 
   local resumo
   if #(res.unmeasuredIds or {}) > 0 then
@@ -44,7 +46,7 @@ function Passos.analisar(catalog, fotos, soSelecionadas, ui)
     -- Medida pela metade não vira cena: a divisão errada ficaria valendo como a do usuário.
     if resumo.interrompida then return Analise.texto(resumo), false end
     res, porId = Passos.cenas(catalog, fotos, ui)
-    if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
+    if not res then return porId, false end
   end
   if ui and ui.cancelado then return 'Cancelado.', false end
 
@@ -59,8 +61,8 @@ function Passos.analisar(catalog, fotos, soSelecionadas, ui)
       '”. Confira: tire as que sobram, ponha as que faltam e prepare de novo.'
   end
 
-  local col, qtd = Cenas.montarColecao(catalog, porId, res.suggestedIds, soSelecionadas and fotos or nil)
-  if not col then return 'Não consegui atualizar a coleção “' .. Comum.COLECAO_SUGERIDAS .. '”: ' .. tostring(qtd), false end
+  local qtd, erroCol = Cenas.montarColecao(catalog, porId, res.suggestedIds, fotos)
+  if not qtd then return 'Não consegui atualizar a coleção “' .. Comum.COLECAO_SUGERIDAS .. '”: ' .. erroCol, false end
   local linhas, avisos = {}, {}
   if soSelecionadas then
     linhas[#linhas + 1] = 'Preparadas só as ' .. plural(#fotos, 'foto selecionada', 'fotos selecionadas') .. '.'
@@ -71,7 +73,7 @@ function Passos.analisar(catalog, fotos, soSelecionadas, ui)
   end
   linhas[#linhas + 1] = string.format('%s, separadas por câmera. %s na coleção “%s”.',
     plural(#(res.scenes or {}), 'cena', 'cenas'),
-    plural(qtd or 0, 'foto para editar', 'fotos para editar'), Comum.COLECAO_SUGERIDAS)
+    plural(qtd, 'foto para editar', 'fotos para editar'), Comum.COLECAO_SUGERIDAS)
   if textoCenas then linhas[#linhas + 1] = textoCenas end
   if (res.unmeasured or 0) > 0 then
     avisos[#avisos + 1] = plural(res.unmeasured, 'foto ficou', 'fotos ficaram') ..

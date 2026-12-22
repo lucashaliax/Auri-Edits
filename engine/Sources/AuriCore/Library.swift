@@ -74,8 +74,6 @@ public struct CalibrationValues: Codable, Equatable {
         adjustments = (try? c.decodeIfPresent([String: Double].self, forKey: .adjustments)) ?? [:]
     }
     public static let zero = CalibrationValues()
-    public func adjustment(_ key: String) -> Double { adjustments[key] ?? 0 }
-    public var isZero: Bool { temperatureScale == 1 && tintOffset == 0 && adjustments.values.allSatisfy { $0 == 0 } }
 
     /// Ajustes do painel Calibração do Lightroom, na ordem do painel.
     public static let panelKeys = ["ShadowTint", "RedHue", "RedSaturation", "GreenHue", "GreenSaturation", "BlueHue", "BlueSaturation"]
@@ -99,22 +97,6 @@ public struct CameraLibrary: Codable, Equatable {
     /// Busca pelo nome exato do modelo (um "Canon EOS R" nunca pega a "Canon EOS R8").
     public func calibration(for model: String) -> CameraCalibration? {
         cameras.first { $0.model == model }
-    }
-
-    public var referenceModel: String? { cameras.first { $0.isReference }?.model }
-
-    /// Biblioteca antiga (v1) com temperatura/tint: zera os dois e guarda a versão antiga no histórico.
-    /// Devolve true se mudou algo.
-    @discardableResult
-    public mutating func migrateToPanelOnly(date: String) -> Bool {
-        guard version < CameraLibrary.currentVersion else { return false }
-        for i in cameras.indices where cameras[i].temperatureScale != 1 || cameras[i].tintOffset != 0 {
-            var v = cameras[i].values
-            v.temperatureScale = 1; v.tintOffset = 0
-            cameras[i].replaceValues(with: v, notes: cameras[i].notes + " · v0.4.1: sem temperatura e tint", date: date)
-        }
-        version = CameraLibrary.currentVersion
-        return true
     }
 
     /// Valores aprovados no casamento teste (dez/2026).
@@ -149,7 +131,7 @@ public struct EngineSettings: Codable, Equatable {
     public var mediumConfidenceBelow = 5.0
 
     // Exposição: dE = k·(brilho âncora − brilho foto), k = base + mesmaCena·exp(−Δt/janela).
-    // Calibrado nas renderizações do Lightroom (passo Analisar).
+    // Calibrado nas renderizações do Lightroom (passo Preparar).
     public var adjustExposure = true
     public var exposureBase = 0.12
     public var exposureSameScene = 0.55
@@ -209,21 +191,12 @@ public enum AuriPaths {
     }
     public static var cameras: URL { configDirectory.appendingPathComponent("cameras.json") }
     public static var settings: URL { configDirectory.appendingPathComponent("settings.json") }
-    /// Onde ficavam até a v0.6.1 (copiados para a pasta Calibração na primeira vez).
-    static var legacyCameras: URL { supportDirectory.appendingPathComponent("cameras.json") }
-    static var legacySettings: URL { supportDirectory.appendingPathComponent("settings.json") }
-
-    /// Primeira vez com a pasta Calibração: copia a calibração e os ajustes que já existiam.
-    public static func migrateConfigIfNeeded() {
-        let fm = FileManager.default
-        guard configDirectory.standardizedFileURL != supportDirectory.standardizedFileURL else { return }
-        try? fm.createDirectory(at: configDirectory, withIntermediateDirectories: true)
-        for (old, new) in [(legacyCameras, cameras), (legacySettings, settings)]
-        where !fm.fileExists(atPath: new.path) && fm.fileExists(atPath: old.path) {
-            try? fm.copyItem(at: old, to: new)
-        }
+    /// As Shot das fotos, um arquivo por catálogo.
+    public static func asShot(catalog: String?) -> URL {
+        supportDirectory.appendingPathComponent("as-shot", isDirectory: true).appendingPathComponent(FeatureCache.url(catalog: catalog).lastPathComponent)
     }
-    public static var asShotCache: URL { supportDirectory.appendingPathComponent("as-shot.json") }
+    /// Até a v1.0.0 era um arquivo só para todos os projetos.
+    public static var oldAsShot: URL { supportDirectory.appendingPathComponent("as-shot.json") }
     public static var history: URL { supportDirectory.appendingPathComponent("history", isDirectory: true) }
 }
 
@@ -244,10 +217,7 @@ public enum Store {
 
     /// Lê a biblioteca; cria com os valores padrão na primeira vez.
     public static func cameraLibrary() -> CameraLibrary {
-        AuriPaths.migrateConfigIfNeeded()
-        if var lib = load(CameraLibrary.self, from: AuriPaths.cameras) {
-            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-            if lib.migrateToPanelOnly(date: f.string(from: Date())) { try? save(lib, to: AuriPaths.cameras) }
+        if let lib = load(CameraLibrary.self, from: AuriPaths.cameras) {
             return lib
         }
         // Arquivo existe mas não dá para ler (erro de digitação, iCloud sincronizando): nunca grava por cima.
@@ -256,14 +226,21 @@ public enum Store {
         return .defaults
     }
 
-    public static func saveCameraLibrary(_ lib: CameraLibrary) throws { try save(lib, to: AuriPaths.cameras) }
-    public static func saveEngineSettings(_ s: EngineSettings) throws {
-        var v = s; v.version = EngineSettings.currentVersion
-        try save(v, to: AuriPaths.settings)
+    /// O arquivo existe, mas não dá para ler (iCloud sem baixar, erro de digitação).
+    public static var camerasUnreadable: Bool {
+        FileManager.default.fileExists(atPath: AuriPaths.cameras.path) && load(CameraLibrary.self, from: AuriPaths.cameras) == nil
+    }
+    /// Grava a calibração. Nunca por cima de um arquivo que não deu para ler: ele pode ter as câmeras do usuário.
+    public static func saveCameraLibrary(_ lib: CameraLibrary) throws {
+        struct Unreadable: Error, CustomStringConvertible { let description: String }
+        if camerasUnreadable { throw Unreadable(description: "o arquivo \(AuriPaths.cameras.path) existe, mas não dá para ler. Abra a pasta Calibração e espere o iCloud terminar de baixar.") }
+        try save(lib, to: AuriPaths.cameras)
     }
 
+    public static func asShot(catalog: String?) -> AsShotCache {
+        load(AsShotCache.self, from: AuriPaths.asShot(catalog: catalog)) ?? load(AsShotCache.self, from: AuriPaths.oldAsShot) ?? AsShotCache()
+    }
     public static func engineSettings() -> EngineSettings {
-        AuriPaths.migrateConfigIfNeeded()
         if let s = load(EngineSettings.self, from: AuriPaths.settings) {
             if s.version >= EngineSettings.currentVersion { return s }
         } else if FileManager.default.fileExists(atPath: AuriPaths.settings.path) {

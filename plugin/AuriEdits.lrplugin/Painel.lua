@@ -144,7 +144,7 @@ local function janela(context, catalog)
     caixa('espera', 'Olhando as cenas…', ' ')
     LrTasks.startAsyncTask(function()
       local ok, erro = LrTasks.pcall(function()
-        local dados, titulo, detalhe = Propagacao.ler(catalog, (Comum.fotosDoProjeto(catalog)))
+        local dados, titulo, detalhe = Propagacao.ler(catalog, (Comum.fotosDoProjeto(catalog)), nil, true)
         local texto, res
         if dados then texto, res = Propagacao.cenas(dados) end
         if minha ~= rodada or not aberta then return end
@@ -265,7 +265,6 @@ local function janela(context, catalog)
         if not anda.cancelado then LrDialogs.message(titulo, detalhe, 'warning') end
         return
       end
-      prefs.ultimaPasta, prefs.ultimaQtd, prefs.ultimoTexto = (Comum.pastas or {})[1], r.aplicadas, r.texto
       p.manter = true
       if r.problema or not aberta then LrDialogs.message(r.problema and 'Propagação com avisos' or 'Edição propagada', r.texto, r.problema and 'warning' or 'info') end
       return 4

@@ -5,9 +5,8 @@ import AuriCore
 //
 //   auri-engine propagate --job job.json --out result.json
 //   auri-engine analyze --job job.json --out result.json   (renderizações do Lightroom)
-//   auri-engine analyze arquivo.CR3 [...]                  (teste)
-//   auri-engine config --job mudancas.json --out config.json  (janela do plugin: câmeras, ajustes, histórico)
-//   auri-engine library
+//   auri-engine scenes --job job.json --out scenes.json
+//   auri-engine config --job mudancas.json --out config.json  (câmeras, histórico e cache)
 //   auri-engine version
 
 func fail(_ msg: String, code: Int32 = 1) -> Never {
@@ -31,52 +30,45 @@ switch command {
 case "version", "--version":
     print("auri-engine \(AuriEngine.version)")
 
-case "library":
-    let lib = Store.cameraLibrary()
-    print("Biblioteca: \(AuriPaths.cameras.path)")
-    for c in lib.cameras {
-        let adj = c.adjustments.keys.sorted().map { "\($0) \(c.adjustments[$0]!)" }.joined(separator: ", ")
-        print("- \(c.model)\(c.isReference ? " (referência)" : ""): temperatura ×\(c.temperatureScale), tint \(c.tintOffset), \(adj)")
-    }
-
 case "analyze":
     // auri-engine analyze --job job.json --out result.json
     // Mede as renderizações do Lightroom (renderPath) e guarda por foto.
-    if let jobPath = arg("--job", in: args), let outPath = arg("--out", in: args) {
-        guard let data = FileManager.default.contents(atPath: jobPath),
-              let job = try? JSONDecoder().decode(Job.self, from: data) else { fail("Arquivo de trabalho inválido: \(jobPath)") }
-        var cache = FeatureCache.load(catalog: job.catalog)
-        let photos = job.photos.filter { $0.path != nil && $0.renderPath != nil }
-        var entries = [FeatureCache.Entry?](repeating: nil, count: photos.count)
-        var errors = [PhotoError]()
-        let lock = NSLock()
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        DispatchQueue.concurrentPerform(iterations: photos.count) { i in
-            let p = photos[i]
-            do {
-                let f = try ImageLoader.renderFeatures(renderPath: p.renderPath!)
-                let m = (try? ImageLoader.readMeta(path: p.path!)).map { p.adjusted($0) }
-                lock.lock(); entries[i] = .init(features: f, meta: m, source: "lightroom", date: stamp); lock.unlock()
-            } catch {
-                lock.lock(); errors.append(PhotoError(id: p.id, name: p.displayName, message: "\(error)")); lock.unlock()
-            }
-        }
-        var n = 0
-        for (i, e) in entries.enumerated() { if let e = e { cache.entries[photos[i].path!] = e; n += 1 } }
-        do { try cache.save(catalog: job.catalog) } catch { fail("Não consegui guardar as medidas: \(error)") }
-        struct Out: Codable { var analyzed: Int; var errors: [PhotoError]; var cached: Int }
-        try? encoder.encode(Out(analyzed: n, errors: errors, cached: cache.entries.count)).write(to: URL(fileURLWithPath: outPath))
-        print("ok medidas=\(n) erros=\(errors.count) total=\(cache.entries.count)")
-    } else {
-        for path in args.dropFirst() {
-            do {
-                let (m, f) = try ImageLoader.analyze(JobPhoto(id: path, path: path, isAnchor: false))
-                let data = try encoder.encode(["meta": try JSONDecoder().decode(JSONValue.self, from: encoder.encode(m)),
-                                               "features": try JSONDecoder().decode(JSONValue.self, from: encoder.encode(f))])
-                print(path, String(data: data, encoding: .utf8)!)
-            } catch { print(path, "ERRO:", error) }
+    guard let jobPath = arg("--job", in: args), let outPath = arg("--out", in: args) else {
+        fail("uso: auri-engine analyze --job job.json --out result.json")
+    }
+    guard let data = FileManager.default.contents(atPath: jobPath),
+          let job = try? JSONDecoder().decode(Job.self, from: data) else { fail("Arquivo de trabalho inválido: \(jobPath)") }
+    var cache = FeatureCache.load(catalog: job.catalog)
+    var asShot = Store.asShot(catalog: job.catalog)
+    let photos = job.photos.filter { $0.path != nil && $0.renderPath != nil }
+    var entries = [(FeatureCache.Entry, AsShotCache.Entry?)?](repeating: nil, count: photos.count)
+    var errors = [PhotoError]()
+    let lock = NSLock()
+    let stamp = ISO8601DateFormatter().string(from: Date())
+    DispatchQueue.concurrentPerform(iterations: photos.count) { i in
+        let p = photos[i]
+        do {
+            let (f, t, ti) = try ImageLoader.renderFeatures(renderPath: p.renderPath!)
+            let m = (try? ImageLoader.readMeta(path: p.path!)).map { p.adjusted($0) }
+            let wb = t.flatMap { t in ti.map { AsShotCache.Entry(temperature: t, tint: $0, model: m?.model ?? p.cameraModel ?? "", preview: true) } }
+            lock.lock(); entries[i] = (.init(features: f, meta: m, source: "lightroom", date: stamp), wb); lock.unlock()
+        } catch {
+            lock.lock(); errors.append(PhotoError(id: p.id, name: p.displayName, message: "\(error)")); lock.unlock()
         }
     }
+    var n = 0
+    for (i, e) in entries.enumerated() {
+        guard let e = e else { continue }
+        cache.entries[photos[i].path!] = e.0; n += 1
+        if let wb = e.1 { asShot.entries[photos[i].path!] = wb }
+    }
+    struct Out: Codable { var analyzed: Int; var errors: [PhotoError] }
+    do {
+        try cache.save(catalog: job.catalog)
+        try Store.save(asShot, to: AuriPaths.asShot(catalog: job.catalog))
+        try encoder.encode(Out(analyzed: n, errors: errors)).write(to: URL(fileURLWithPath: outPath), options: .atomic)
+    } catch { fail("Não consegui guardar as medidas: \(error)") }
+    print("ok medidas=\(n) erros=\(errors.count) total=\(cache.entries.count) as-shot=\(entries.filter { $0?.1 != nil }.count)")
 
 case "scenes":
     // auri-engine scenes --job job.json --out scenes.json [--extra-cache dir]
@@ -92,14 +84,13 @@ case "scenes":
     let engine = Propagator(settings: Store.engineSettings(), library: Store.cameraLibrary())
     var opts = SceneOptions()
     if let s = job.options?.sceneSensitivity { opts.sensitivity = s }
-    if let c = ProcessInfo.processInfo.environment["AURI_COVER"].flatMap(Double.init) { opts.coverBelow = c }
     struct NotMeasured: Error {}
     var byLR = 0
     let countLock = NSLock()
     var out = engine.scenes(job: job, analyze: { p in
         if let m = p.meta, let f = p.features { return (m, f) }
         guard let path = p.path, let e = features.entries[path], let m = e.meta else {
-            // Âncora editada antes de analisar: usa a prévia da câmera para ao menos situá-la na cena.
+            // Âncora editada antes de preparar: usa a prévia da câmera para ao menos situá-la na cena.
             if p.isAnchor, p.path != nil { return try ImageLoader.analyze(p) }
             throw NotMeasured()
         }
@@ -111,7 +102,6 @@ case "scenes":
     out.inheritedAnchors = record.inheritedCurves(anchors: job.photos.filter { $0.isAnchor })
     do { try encoder.encode(out).write(to: URL(fileURLWithPath: outPath), options: .atomic) }
     catch { fail("Não consegui gravar \(outPath): \(error)") }
-    RunLog.save(command: "cenas", catalog: job.catalog, files: [(jobPath, "trabalho.json"), (outPath, "resposta.json")])
     print("ok fotos=\(out.photos) medidas=\(out.measured) cenas=\(out.scenes.count) sugeridas=\(out.suggestedIds.count)")
 
 case "propagate":
@@ -131,9 +121,9 @@ case "propagate":
 
     let library = Store.cameraLibrary()
     let settings = Store.engineSettings()
-    let cache = Store.load(AsShotCache.self, from: AuriPaths.asShotCache) ?? AsShotCache()
+    let cache = Store.asShot(catalog: job.catalog)
     let engine = Propagator(settings: settings, library: library, asShot: cache)
-    // Medidas: primeiro as do passo Analisar (renderização do Lightroom); na falta, a prévia da câmera.
+    // Medidas: primeiro as do passo Preparar (renderização do Lightroom); na falta, a prévia da câmera.
     let extra = args.indices.filter { args[$0] == "--extra-cache" && $0 + 1 < args.count }.map { args[$0 + 1] }
     let features = FeatureCache.load(catalog: job.catalog, extraDirs: extra)
     var byLightroom = 0, byCamera = 0, anchorsByCamera = 0
@@ -152,17 +142,20 @@ case "propagate":
     result.stats.measuredByCamera = byCamera
     result.kept = kept.sorted()
     if anchorsByCamera > 0 {
-        result.warnings.append("\(anchorsByCamera) fotos-guia foram editadas antes de Preparar. A comparação delas com as outras fotos é menos precisa: confira a exposição.")
+        result.warnings.append(plural(anchorsByCamera, "foto-guia foi editada", "fotos-guia foram editadas") + " antes de Preparar. A comparação com as outras fotos é menos precisa: confira a exposição.")
     }
     if byCamera > 0 {
-        result.warnings.append("\(byCamera) fotos não tinham medição do passo Preparar e foram medidas pela prévia da câmera, que é menos precisa. Use Preparar logo depois da seleção, antes de editar.")
+        result.warnings.append(plural(byCamera, "foto não tinha medição do passo Preparar e foi medida", "fotos não tinham medição do passo Preparar e foram medidas") + " pela prévia da câmera, que é menos precisa. Use Preparar logo depois da seleção, antes de editar.")
     }
-    try? Store.save(engine.asShot, to: AuriPaths.asShotCache)
+    if Store.camerasUnreadable {
+        result.warnings.append("O arquivo da calibração das câmeras (cameras.json) não pôde ser lido, então foram usados os valores de fábrica. Abra a pasta Calibração, espere o iCloud terminar e propague de novo.")
+        result.attention = true
+    }
 
     // Âncoras que vieram de uma propagação anterior e mantêm a curva herdada.
     let inherited = record.inheritedCurves(anchors: job.photos.filter { $0.isAnchor })
     if !inherited.isEmpty {
-        result.warnings.append("\(inherited.count) fotos-guia ainda têm a curva que o plugin copiou de outra: " +
+        result.warnings.append(plural(inherited.count, "foto-guia ainda tem", "fotos-guia ainda têm") + " a curva que o plugin copiou de outra: " +
             inherited.prefix(8).joined(separator: ", ") + (inherited.count > 8 ? "…" : "") +
             ". Se não foi de propósito, ajuste a curva delas e propague de novo.")
     }
@@ -172,7 +165,13 @@ case "propagate":
         record.entries[path] = .init(anchorName: r.anchorName, tone: PropagatedRecord.tone(of: r.settings),
                                      before: manual.contains(r.id) ? nil : p.settings.map(PropagatedRecord.tone))
     }
-    try? Store.save(record, to: recordURL)
+    do {
+        try Store.save(engine.asShot, to: AuriPaths.asShot(catalog: job.catalog))
+        try Store.save(record, to: recordURL)
+    } catch {
+        result.warnings.append("Não consegui guardar o que foi aplicado em cada foto (\(error.localizedDescription)). No próximo Propagar, fotos que você não mexeu podem contar como corrigidas à mão.")
+        result.attention = true
+    }
 
     do {
         try encoder.encode(result).write(to: URL(fileURLWithPath: outPath), options: .atomic)
@@ -207,11 +206,6 @@ case "config":
         edits.apply(to: &lib, date: f.string(from: Date()))
         if lib != before {
             do { try Store.saveCameraLibrary(lib) } catch { fail("Não consegui gravar a biblioteca: \(error)") }
-        }
-        if edits.resetSettings {
-            do { try Store.saveEngineSettings(EngineSettings()) } catch { fail("Não consegui gravar os ajustes: \(error)") }
-        } else if let s = edits.settings {
-            do { try Store.saveEngineSettings(s) } catch { fail("Não consegui gravar os ajustes: \(error)") }
         }
         if !edits.clearCache.isEmpty { CacheItem.clear(ids: edits.clearCache, catalog: catalogPath, keep: Set(edits.keepPaths)) }
     }

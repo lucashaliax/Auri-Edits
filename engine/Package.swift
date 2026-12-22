@@ -5,7 +5,6 @@ let package = Package(
     name: "AuriEdits",
     platforms: [.macOS(.v13)],
     products: [
-        .library(name: "AuriCore", targets: ["AuriCore"]),
         .executable(name: "auri-engine", targets: ["auri-engine"]),
     ],
     targets: [

@@ -1,5 +1,5 @@
 --[[
-Config.lua: lê e grava a biblioteca de câmeras, os ajustes do motor e o histórico.
+Config.lua: lê e grava a biblioteca de câmeras; lê o histórico e o cache.
 Tudo passa pelo motor (comando "config"), que guarda as versões anteriores de cada câmera.
 ]]
 local LrPathUtils = import 'LrPathUtils'
@@ -15,18 +15,17 @@ function Config.ler(catalogo)
 end
 
 -- Aplica as mudanças e devolve a configuração nova ou nil, erro.
--- mudancas: { cameras = {{model, enabled, notes, adjustments}}, add = {...}, restore = {...},
---             settings = {...}, resetSettings = true }
+-- mudancas: { cameras = {{model, enabled, notes, adjustments}}, add = {...}, restore = {...} }
 function Config.gravar(mudancas, catalogo)
   mudancas.catalog = catalogo
   return Comum.rodarMotor('config', mudancas, Comum.pastaTemporaria('auri-edits-config'))
 end
 
 -- Arquivos temporários do plugin (pastas "auri-edits-…" na pasta temporária do Lightroom).
--- Devolve { pastas = {...}, bytes = n, arquivos = n }.
+-- Devolve { pastas = {...}, bytes = n }.
 function Config.temporarios()
   local base = LrPathUtils.getStandardFilePath('temp')
-  local r = { pastas = {}, bytes = 0, arquivos = 0 }
+  local r = { pastas = {}, bytes = 0 }
   for item in LrFileUtils.directoryEntries(base) do
     local nome = LrPathUtils.leafName(item)
     if nome:find('^auri%-edits') and LrFileUtils.exists(item) == 'directory' then
@@ -34,20 +33,15 @@ function Config.temporarios()
       for arq in LrFileUtils.recursiveFiles(item) do
         local a = LrFileUtils.fileAttributes(arq)
         r.bytes = r.bytes + ((a and a.fileSize) or 0)
-        r.arquivos = r.arquivos + 1
       end
     end
   end
   return r
 end
 
--- Manda as pastas temporárias para o Lixo (menos a que está em uso agora).
-function Config.limparTemporarios(exceto)
-  local n = 0
-  for _, pasta in ipairs(Config.temporarios().pastas) do
-    if pasta ~= exceto and LrFileUtils.moveToTrash(pasta) then n = n + 1 end
-  end
-  return n
+-- Manda as pastas temporárias para o Lixo.
+function Config.limparTemporarios()
+  for _, pasta in ipairs(Config.temporarios().pastas) do LrFileUtils.moveToTrash(pasta) end
 end
 
 -- "68,7 MB"

@@ -24,29 +24,21 @@ function Analise.run(catalog, fotos, soEstes, ui)
   local raw = catalog:batchGetRawMetadata(fotos, { 'path', 'colorNameForLabel', 'isVirtualCopy', 'fileFormat', 'dateTimeOriginal' })
   local fmt = Comum.formatados(catalog, fotos, { 'label', 'cameraModel' })
   local candidatas, info = {}, {}
-  local azuis, editadas = 0, 0
   for i, photo in ipairs(fotos) do
     local r, m = raw[photo] or {}, fmt[photo] or {}
     local id = tostring(photo.localIdentifier)
     if r.fileFormat ~= 'VIDEO' and not r.isVirtualCopy and r.path and (soEstes == nil or soEstes[id]) then
-      if Comum.ehAzul(r, m) then
-        azuis = azuis + 1
-      else
-        local dev = photo:getDevelopSettings() or {}
-        local wb = dev.WhiteBalance
-        if wb == nil or wb == 'As Shot' then
-          candidatas[#candidatas + 1] = photo
-          info[photo] = { id = id, path = r.path, captureTime = tonumber(r.dateTimeOriginal),
-            cameraModel = m.cameraModel, cameraSerial = m.cameraSerialNumber and tostring(m.cameraSerialNumber) or nil }
-        else
-          editadas = editadas + 1
-        end
+      local wb = (photo:getDevelopSettings() or {}).WhiteBalance
+      if not Comum.ehAzul(r, m) and (wb == nil or wb == 'As Shot') then
+        candidatas[#candidatas + 1] = photo
+        info[photo] = { id = id, path = r.path, captureTime = tonumber(r.dateTimeOriginal),
+          cameraModel = m.cameraModel, cameraSerial = m.cameraSerialNumber and tostring(m.cameraSerialNumber) or nil }
       end
     end
     if i % 200 == 0 then LrTasks.yield() end
   end
 
-  local resumo = { medidas = 0, puladasAzuis = azuis, puladasEditadas = editadas, falhas = 0 }
+  local resumo = { medidas = 0, falhas = 0 }
   if #candidatas == 0 then return resumo end
 
   local pasta = Comum.pastaTemporaria('auri-edits-analise')
@@ -73,7 +65,9 @@ function Analise.run(catalog, fotos, soEstes, ui)
       LR_size_units = 'pixels',
       LR_size_resolution = 72,
       LR_outputSharpeningOn = false,
-      LR_minimizeEmbeddedMetadata = true,
+      -- O JPEG precisa levar os ajustes: é dele que o motor lê o As Shot (o plugin não consegue ler de foto sem edição).
+      LR_minimizeEmbeddedMetadata = false,
+      LR_embeddedMetadataOption = 'all',
       LR_removeLocationMetadata = true,
       LR_reimportExportedPhoto = false,
       LR_renamingTokensOn = false,
@@ -122,7 +116,7 @@ function Analise.texto(r)
   local linhas = { plural(r.medidas or 0, 'foto medida', 'fotos medidas') .. '.' }
   if r.interrompida then linhas[#linhas + 1] = 'Interrompido. O que já foi medido fica guardado: prepare de novo para medir o resto.' end
   if (r.falhas or 0) > 0 then linhas[#linhas + 1] = plural(r.falhas, 'prévia falhou', 'prévias falharam') .. ': ' .. tostring(r.primeiraFalha) end
-  if (r.erros or 0) > 0 then linhas[#linhas + 1] = plural(r.erros, 'foto não pôde', 'fotos não puderam') .. ' ser medida(s): ' .. r.primeiroErro end
+  if (r.erros or 0) > 0 then linhas[#linhas + 1] = plural(r.erros, 'foto não pôde ser medida: ', 'fotos não puderam ser medidas: ') .. r.primeiroErro end
   return table.concat(linhas, '\n')
 end
 

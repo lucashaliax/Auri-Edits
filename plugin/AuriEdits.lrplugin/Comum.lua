@@ -21,7 +21,12 @@ Comum.COLECAO_INICIOS = 'Início de cena' -- primeira foto de cada cena; o usuá
 -- Ajustes que dizem se uma foto propagada foi corrigida à mão. Mesma lista de PropagatedRecord.keys (motor).
 Comum.CHAVES_EDICAO = { 'ToneCurvePV2012', 'ToneCurvePV2012Red', 'ToneCurvePV2012Green', 'ToneCurvePV2012Blue',
   'Shadows2012', 'Highlights2012', 'Blacks2012', 'Whites2012', 'Contrast2012',
-  'Exposure2012', 'Temperature', 'Tint', 'Texture', 'Clarity2012', 'Dehaze', 'Vibrance', 'Saturation' }
+  'Exposure2012', 'Temperature', 'Tint', 'Texture', 'Clarity2012', 'Dehaze', 'Vibrance', 'Saturation',
+  'Sharpness', 'LuminanceSmoothing', 'ColorNoiseReduction', 'GrainAmount', 'PostCropVignetteAmount',
+  'ParametricShadows', 'ParametricDarks', 'ParametricLights', 'ParametricHighlights',
+  'SplitToningShadowHue', 'SplitToningShadowSaturation', 'SplitToningHighlightHue', 'SplitToningHighlightSaturation',
+  'SplitToningBalance', 'ColorGradeBlending', 'ColorGradeMidtoneHue', 'ColorGradeMidtoneSat', 'ColorGradeGlobalHue',
+  'ColorGradeGlobalSat', 'ColorGradeShadowLum', 'ColorGradeMidtoneLum', 'ColorGradeHighlightLum', 'ColorGradeGlobalLum' }
 for _, tipo in ipairs { 'Hue', 'Saturation', 'Luminance' } do
   for _, cor in ipairs { 'Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta' } do
     Comum.CHAVES_EDICAO[#Comum.CHAVES_EDICAO + 1] = tipo .. 'Adjustment' .. cor
@@ -157,6 +162,16 @@ function Comum.ajustesSimples(s)
     end
   end
   return out
+end
+
+-- Grava no catálogo. Devolve true, ou false e o motivo. Catálogo ocupado não dá erro no Lightroom:
+-- ele devolve 'aborted' e não grava nada.
+function Comum.gravar(catalog, titulo, fn, segundos)
+  local ok, r = LrTasks.pcall(function()
+    return catalog:withWriteAccessDo('Auri Edits: ' .. titulo, fn, { timeout = segundos or 30 })
+  end)
+  if ok and r == 'aborted' then return false, 'o catálogo está ocupado. Tente de novo.' end
+  return ok, not ok and tostring(r) or nil
 end
 
 function Comum.pastaTemporaria(prefixo)

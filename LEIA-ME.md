@@ -1,4 +1,4 @@
-# Auri Edits (v1.0.0)
+# Auri Edits (v1.0.1)
 
 Plugin do Lightroom Classic. Tudo fica dentro do Lightroom: preparar, editar,
 propagar, conferir, câmeras e histórico. O motor (`auri-engine`) vai dentro do
@@ -24,7 +24,7 @@ O plugin fica em `Lightroom Plugins/Auri Edits/`, igual ao Snapshotter:
 
 Para atualizar: feche o Lightroom (Cmd+Q), substitua só `Auri Edits/AuriEdits.lrplugin`
 pelo de `Compilado` e abra o Lightroom. Em Arquivo > Gerenciador de plug-ins > Auri Edits,
-a linha "Motor" deve mostrar 1.0.0.
+a linha "Motor" deve mostrar 1.0.1.
 
 ## 3. Menu (Biblioteca > Extras de plug-in, ou Arquivo > Extras de plug-in)
 
@@ -72,11 +72,12 @@ frente ao terminar, cores das câmeras, histórico e limpar cache. "Normal" é o
   pequena preferência).
 - Mesma câmera e mesma cena: balanço de branco igual ao da foto-guia.
 - Outra câmera: a correção de balanço de branco da foto-guia vai relativa ao As Shot de cada
-  câmera (R8 no As Shot ≈ R no As Shot).
+  câmera (R8 no As Shot ≈ R no As Shot). O As Shot é lido no Preparar: projeto preparado antes da 1.0.1
+  não tem esse valor, e o resumo do Propagar avisa quando isso afeta alguma foto.
 - Painel Calibração da câmera em todas as fotos dela. Temperatura e tint nunca são
   "calibrados".
 - A sugestão de fotos-guia divide as cenas por câmera: cada câmera ganha fotos-guia próprias.
 
 Calibração e ajustes do motor: `Lightroom Plugins/Auri Edits/Calibração` (cameras.json, settings.json).
-Cache: `~/Library/Application Support/Auri Edits` (medidas/, propagadas/, as-shot.json,
+Cache: `~/Library/Application Support/Auri Edits` (medidas/, propagadas/, as-shot/,
 history/) e os registros ao lado do catálogo.

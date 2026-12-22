@@ -41,11 +41,11 @@ end
 
 -- Tira (ou devolve) as marcas de início de cena deste projeto. As fotos não mudam.
 function Cenas.mudarInicios(catalog, fotos, por)
-  local r = catalog:withWriteAccessDo('Auri Edits: início de cena', function()
+  local ok, erro = Comum.gravar(catalog, 'início de cena', function()
     local col = catalog:createCollection(Comum.COLECAO_INICIOS, nil, true)
     if por then col:addPhotos(fotos) else col:removePhotos(fotos) end
-  end, { timeout = 30 })
-  if r == 'aborted' then error('O catálogo está ocupado. Tente de novo.', 0) end
+  end)
+  if not ok then error('Não consegui mudar a coleção “' .. Comum.COLECAO_INICIOS .. '”: ' .. erro, 0) end
 end
 
 -- Primeira análise do projeto: põe na coleção "Início de cena" a primeira foto de cada cena achada pelo motor.
@@ -57,12 +57,9 @@ function Cenas.marcarInicios(catalog, porId, cenas)
     if p then fotos[#fotos + 1] = p.photo end
   end
   if #fotos == 0 then return true end
-  local ok, r = LrTasks.pcall(function()
-    return catalog:withWriteAccessDo('Auri Edits: início de cena', function()
-      catalog:createCollection(Comum.COLECAO_INICIOS, nil, true):addPhotos(fotos)
-    end, { timeout = 30 })
+  return Comum.gravar(catalog, 'início de cena', function()
+    catalog:createCollection(Comum.COLECAO_INICIOS, nil, true):addPhotos(fotos)
   end)
-  return ok and r ~= 'aborted', tostring(r)
 end
 
 -- Devolve (resultado, porId, contagens) ou (nil, erro).
@@ -74,33 +71,26 @@ function Cenas.calcular(catalog, fotos, sensibilidade, progresso)
     options = { sceneSensitivity = sensibilidade or 3 } }
   local pasta = Comum.pastaTemporaria('auri-edits-cenas')
   local res, erro = Comum.rodarMotor('scenes', job, pasta)
-  if not res then return nil, erro end
+  if not res then return nil, 'O motor não respondeu: ' .. tostring(erro) end
   return res, porId, n
 end
 
--- Coloca as fotos sugeridas na coleção "Editar estas" (substitui o conteúdo anterior).
--- escopo (opcional): lista de fotos analisadas. Só elas saem da coleção antes de entrar as novas
--- sugestões; as sugestões de outras partes do projeto ficam.
+-- Coloca as fotos sugeridas na coleção "Editar estas". escopo: as fotos analisadas. Só elas saem da
+-- coleção antes de entrar as novas; as sugestões de outros projetos (ou do resto deste) ficam.
+-- Devolve quantas entraram, ou nil e o erro.
 function Cenas.montarColecao(catalog, porId, ids, escopo)
   local fotos = {}
   for _, id in ipairs(ids or {}) do
     local p = porId[tostring(id)]
     if p then fotos[#fotos + 1] = p.photo end
   end
-  local col
-  local ok, err = LrTasks.pcall(function()
-    catalog:withWriteAccessDo('Auri Edits: fotos sugeridas', function()
-      col = catalog:createCollection(Comum.COLECAO_SUGERIDAS, nil, true)
-      if escopo then
-        if #escopo > 0 then col:removePhotos(escopo) end
-      else
-        col:removeAllPhotos()
-      end
-      if #fotos > 0 then col:addPhotos(fotos) end
-    end, { timeout = 30 })
+  local ok, erro = Comum.gravar(catalog, 'fotos sugeridas', function()
+    local col = catalog:createCollection(Comum.COLECAO_SUGERIDAS, nil, true)
+    if #escopo > 0 then col:removePhotos(escopo) end
+    if #fotos > 0 then col:addPhotos(fotos) end
   end)
-  if not ok or not col then return nil, ok and 'o catálogo está ocupado. Tente de novo.' or tostring(err) end
-  return col, #fotos
+  if not ok then return nil, erro end
+  return #fotos
 end
 
 -- Abre uma coleção do plugin no módulo pedido ('library' ou 'develop'), na primeira foto do projeto.

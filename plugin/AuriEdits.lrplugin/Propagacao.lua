@@ -7,7 +7,6 @@ Propagacao.lua: aplica em cada foto a edição da foto-guia (âncora, rótulo az
 A janela chama as duas partes; o menu usa Propagacao.run, que pergunta antes e mostra o resumo.
 ]]
 
-local LrTasks = import 'LrTasks'
 local LrDialogs = import 'LrDialogs'
 local LrPrefs = import 'LrPrefs'
 
@@ -26,21 +25,20 @@ if prefs.calibrarCameras == nil then prefs.calibrarCameras = true end
 local FORCA_DO_BRILHO = { [2] = 0.5, [4] = 1.35 }
 local REVISAR_ACIMA_DE = { [1] = 3, [3] = 1.5 }
 
--- Ajustes que versões antigas do Lightroom podem recusar; tirados se der erro.
-local opcionais = { 'Glow', 'GlowDirection', 'GlowDirectionalSoftness', 'GlowRange',
-  'GlowSpread', 'GlowStyle', 'GlowWarmth' }
-
 local plural = Comum.plural
 
 local Propagacao = {}
 
--- Junta os dados das fotos. Devolve { job, porId, ancoras, alvos } ou (nil, título, detalhe).
-function Propagacao.ler(catalog, fotos, ui)
+-- Junta os dados das fotos. soCenas: só o que Propagacao.cenas usa (mais rápido, não serve para aplicar).
+-- Devolve { job, porId, ancoras, alvos } ou (nil, título, detalhe).
+function Propagacao.ler(catalog, fotos, ui, soCenas)
   if not Engine.path() then return nil, 'O motor do Auri Edits não foi encontrado.', Comum.motorAusente() end
   if #fotos == 0 then return nil, 'Nenhuma foto selecionada', 'Selecione as fotos na Biblioteca e tente de novo.' end
   local progresso = Comum.progresso(ui, 'lendo o catálogo')
-  local lista, porId, n = Comum.coletar(catalog, fotos, { ajustes = true, balanco = true }, progresso)
+  local lista, porId, n = Comum.coletar(catalog, fotos, { ajustes = true, balanco = not soCenas }, progresso)
+  local cancelou = progresso:isCanceled()
   progresso:done()
+  if cancelou then return nil, 'Cancelado', 'Nenhuma foto foi alterada.' end
   if n.ancoras == 0 then
     return nil, 'Nenhuma foto-guia no projeto', 'Edite algumas fotos de cada cena e marque com o rótulo azul (tecla 9). Depois propague.'
   end
@@ -74,67 +72,52 @@ function Propagacao.aplicar(catalog, fotos, dados, manter, ui)
   local progresso = Comum.progresso(ui, 'comparando ' .. plural(#job.photos, 'foto', 'fotos'))
   progresso:setIndeterminate()
   local resultado, erroMotor = Comum.rodarMotor('propagate', job, Comum.pastaTemporaria('auri-edits'))
+  local cancelou = progresso:isCanceled()
   progresso:done()
   if not resultado then return nil, 'O motor não conseguiu terminar.', tostring(erroMotor) end
-  if ui and ui.cancelado then return nil, 'Cancelado', 'Nenhuma foto foi alterada.' end
+  if cancelou or (ui and ui.cancelado) then return nil, 'Cancelado', 'Nenhuma foto foi alterada.' end
 
   -- Aplica.
   local lista = resultado.results or {}
   progresso = Comum.progresso(ui, 'aplicando edições')
-  local aplicadas, falhas, primeiroErro, semOpcionais = 0, 0, nil, false
+  local aplicadas, falhas, primeiroErro = 0, 0, nil
   local revisar = {}
   local pendentes = {} -- não processadas (cancelou no meio): ficam como estão na coleção
   for _, item in ipairs(lista) do pendentes[item.id] = true end
-
-  local function aplica(item, alvo, s)
-    return LrTasks.pcall(function()
-      catalog:withWriteAccessDo('Auri Edits: edição de ' .. (item.anchorName or 'foto-guia'), function()
-        alvo.photo:applyDevelopSettings(s)
-      end, { timeout = 60 })
-    end)
-  end
 
   for j, item in ipairs(lista) do
     if progresso:isCanceled() then break end
     local alvo = porId[item.id]
     if alvo and alvo.label ~= 'blue' then
-      local s = item.settings or {}
-      if semOpcionais then for _, k in ipairs(opcionais) do s[k] = nil end end
-      local okApl, err = aplica(item, alvo, s)
-      if not okApl and not semOpcionais then
-        primeiroErro = primeiroErro or tostring(err)
-        semOpcionais = true
-        for _, k in ipairs(opcionais) do s[k] = nil end
-        okApl, err = aplica(item, alvo, s)
-      end
+      local okApl, err = Comum.gravar(catalog, 'edição de ' .. (item.anchorName or 'foto-guia'), function()
+        alvo.photo:applyDevelopSettings(item.settings or {})
+      end, 60)
       pendentes[item.id] = nil
       if not okApl or item.confidence ~= 'alta' then revisar[#revisar + 1] = alvo.photo end
       if okApl then
         aplicadas = aplicadas + 1
       else
         falhas = falhas + 1
-        primeiroErro = primeiroErro or tostring(err)
+        primeiroErro = primeiroErro or err
         if falhas >= 5 and aplicadas == 0 then break end
       end
     end
     progresso:setPortionComplete(j, #lista)
     if ui then ui.passo('aplicando edições', j, #lista) end
   end
-  local cancelou = progresso:isCanceled()
+  cancelou = progresso:isCanceled()
   progresso:done()
 
   -- Fotos-guia: só o painel Calibração da própria câmera (o resto delas não muda).
-  local ancorasCalibradas = 0
-  for _, upd in ipairs(resultado.anchorUpdates or {}) do
+  local ancorasCalibradas, ancorasFalhas = 0, 0
+  for _, upd in ipairs(cancelou and {} or resultado.anchorUpdates or {}) do
     local alvo = porId[upd.id]
     if alvo and upd.settings then
-      local okA, errA = LrTasks.pcall(function()
-        catalog:withWriteAccessDo('Auri Edits: calibração de ' .. (upd.name or 'foto-guia'), function()
-          alvo.photo:applyDevelopSettings(upd.settings)
-        end, { timeout = 60 })
-      end)
+      local okA, errA = Comum.gravar(catalog, 'calibração de ' .. (upd.name or 'foto-guia'), function()
+        alvo.photo:applyDevelopSettings(upd.settings)
+      end, 60)
       if okA then ancorasCalibradas = ancorasCalibradas + 1
-      else primeiroErro = primeiroErro or tostring(errA) end
+      else ancorasFalhas = ancorasFalhas + 1; primeiroErro = primeiroErro or errA end
     end
   end
 
@@ -149,12 +132,10 @@ function Propagacao.aplicar(catalog, fotos, dados, manter, ui)
   for _, photo in ipairs(fotos) do
     if not pendentes[tostring(photo.localIdentifier)] then sair[#sair + 1] = photo end
   end
-  local okCol, erroCol = LrTasks.pcall(function()
-    return catalog:withWriteAccessDo('Auri Edits: coleção de revisão', function()
-      local col = catalog:createCollection(COLECAO_REVISAO, nil, true)
-      if #sair > 0 then col:removePhotos(sair) end
-      if #revisar > 0 then col:addPhotos(revisar) end
-    end, { timeout = 30 })
+  local okCol, erroCol = Comum.gravar(catalog, 'coleção de revisão', function()
+    local col = catalog:createCollection(COLECAO_REVISAO, nil, true)
+    if #sair > 0 then col:removePhotos(sair) end
+    if #revisar > 0 then col:addPhotos(revisar) end
   end)
 
   -- Resumo
@@ -168,22 +149,23 @@ function Propagacao.aplicar(catalog, fotos, dados, manter, ui)
   local mantidas = #(resultado.kept or {})
   if mantidas > 0 then
     linhas[#linhas + 1] = plural(mantidas, 'foto corrigida à mão ficou como estava.', 'fotos corrigidas à mão ficaram como estavam.')
+    if aplicadas == 0 then linhas[#linhas + 1] = 'Para refazer essas também, desmarque “Não mexer nas que corrigi à mão”.' end
   end
   if (st.calibrated or 0) > 0 then
     linhas[#linhas + 1] = string.format('Painel Calibração aplicado em %s.', plural(st.calibrated, 'foto', 'fotos'))
   end
   if ancorasCalibradas > 0 then
-    linhas[#linhas + 1] = string.format('%s receberam só o painel Calibração da câmera.', plural(ancorasCalibradas, 'foto-guia', 'fotos-guia'))
+    linhas[#linhas + 1] = plural(ancorasCalibradas, 'foto-guia recebeu', 'fotos-guia receberam') .. ' só o painel Calibração da câmera.'
   end
   if (st.otherCamera or 0) > 0 then
-    linhas[#linhas + 1] = string.format('%s usaram foto-guia de outra câmera (balanço de branco compensado).', plural(st.otherCamera, 'foto', 'fotos'))
+    linhas[#linhas + 1] = plural(st.otherCamera, 'foto usou', 'fotos usaram') .. ' foto-guia de outra câmera.'
   end
   if (st.otherScene or 0) > 0 then
     linhas[#linhas + 1] = plural(st.otherScene, 'foto de cena sem foto-guia usou a de outra cena.', 'fotos de cenas sem foto-guia usaram a de outra cena.')
   end
   if (st.blackAndWhiteAnchors or 0) > 0 then
-    linhas[#linhas + 1] = string.format('%s em preto e branco não serviram de base para fotos coloridas.',
-      plural(st.blackAndWhiteAnchors, 'foto-guia', 'fotos-guia'))
+    linhas[#linhas + 1] = plural(st.blackAndWhiteAnchors, 'foto-guia em preto e branco não serviu', 'fotos-guia em preto e branco não serviram') ..
+      ' de base para fotos coloridas.'
   end
   if (st.measuredByCamera or 0) > 0 and (st.measuredByLightroom or 0) == 0 then
     linhas[#linhas + 1] = 'Dica: use Preparar logo depois da seleção, antes de editar. A medição fica bem mais precisa.'
@@ -191,19 +173,22 @@ function Propagacao.aplicar(catalog, fotos, dados, manter, ui)
   for _, w in ipairs(resultado.warnings or {}) do linhas[#linhas + 1] = '⚠ ' .. w end
   local erros = resultado.errors or {}
   if #erros > 0 then
-    linhas[#linhas + 1] = string.format('%s não puderam ser lidas (ex.: %s: %s).', plural(#erros, 'foto', 'fotos'),
+    linhas[#linhas + 1] = string.format('%s (ex.: %s: %s).', plural(#erros, 'foto não pôde ser lida', 'fotos não puderam ser lidas'),
       erros[1].name or '?', erros[1].message or '')
   end
-  if falhas > 0 then
-    linhas[#linhas + 1] = string.format('Falhou ao aplicar em %s. Erro: %s', plural(falhas, 'foto', 'fotos'), tostring(primeiroErro))
+  if falhas + ancorasFalhas > 0 then
+    linhas[#linhas + 1] = string.format('Não consegui gravar em %s. Motivo: %s', plural(falhas + ancorasFalhas, 'foto', 'fotos'), tostring(primeiroErro))
   end
-  if not okCol or erroCol == 'aborted' then -- 'aborted' = o catálogo ficou ocupado
+  if not okCol then
     linhas[#linhas + 1] = '⚠ Não consegui atualizar a coleção “' .. COLECAO_REVISAO .. '”: ' .. tostring(erroCol)
   elseif #revisar > 0 then
     linhas[#linhas + 1] = 'As fotos para revisar estão na coleção “' .. COLECAO_REVISAO .. '”.'
   end
-  return { aplicadas = aplicadas, revisar = #revisar, texto = table.concat(linhas, '\n'),
-    problema = cancelou or falhas > 0 or #erros > 0 or not okCol or erroCol == 'aborted' }
+  local texto = table.concat(linhas, '\n')
+  -- A aba Conferir mostra a última propagação, tenha sido pela janela ou pelo menu.
+  prefs.ultimaPasta, prefs.ultimaQtd, prefs.ultimoTexto = (Comum.pastas or Comum.pastasDaSelecao(catalog))[1], aplicadas, texto
+  return { aplicadas = aplicadas, revisar = #revisar, texto = texto,
+    problema = aplicadas == 0 or cancelou or falhas + ancorasFalhas > 0 or #erros > 0 or not okCol or resultado.attention }
 end
 
 -- Menu "Propagar…": pergunta, aplica e mostra o resumo. fotos: as que recebem a edição e as fotos-guia.
@@ -218,7 +203,7 @@ function Propagacao.run(catalog, fotos)
     'Propagar', 'Cancelar', 'Refazer todas')
   if resp ~= 'ok' and resp ~= 'other' then return end
   local r, t, d = Propagacao.aplicar(catalog, fotos, dados, resp == 'ok')
-  if r then LrDialogs.message('Auri Edits: pronto', r.texto, 'info') else LrDialogs.message(t, d, 'critical') end
+  if r then LrDialogs.message('Auri Edits: pronto', r.texto, 'info') else LrDialogs.message(t, d, 'warning') end
 end
 
 return Propagacao

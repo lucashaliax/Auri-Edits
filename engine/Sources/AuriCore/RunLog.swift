@@ -47,7 +47,12 @@ public struct PropagatedRecord: Codable {
     /// Ajustes comparados para saber se a foto foi corrigida à mão. Mesma lista de Comum.CHAVES_EDICAO (plugin).
     public static let keys = ["ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue",
                               "Shadows2012", "Highlights2012", "Blacks2012", "Whites2012", "Contrast2012",
-                              "Exposure2012", "Temperature", "Tint", "Texture", "Clarity2012", "Dehaze", "Vibrance", "Saturation"]
+                              "Exposure2012", "Temperature", "Tint", "Texture", "Clarity2012", "Dehaze", "Vibrance", "Saturation",
+                              "Sharpness", "LuminanceSmoothing", "ColorNoiseReduction", "GrainAmount", "PostCropVignetteAmount",
+                              "ParametricShadows", "ParametricDarks", "ParametricLights", "ParametricHighlights",
+                              "SplitToningShadowHue", "SplitToningShadowSaturation", "SplitToningHighlightHue", "SplitToningHighlightSaturation",
+                              "SplitToningBalance", "ColorGradeBlending", "ColorGradeMidtoneHue", "ColorGradeMidtoneSat", "ColorGradeGlobalHue",
+                              "ColorGradeGlobalSat", "ColorGradeShadowLum", "ColorGradeMidtoneLum", "ColorGradeHighlightLum", "ColorGradeGlobalLum"]
         + ["Hue", "Saturation", "Luminance"].flatMap { kind in
             ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"].map { "\(kind)Adjustment\($0)" }
         }
@@ -77,11 +82,15 @@ public struct PropagatedRecord: Codable {
         }
     }
 
-    /// Foto propagada e depois corrigida à mão. Foto redefinida (As Shot, exposição 0) não conta.
+    /// Foto corrigida à mão: mexida depois de propagada, ou editada sem nunca ter passado pelo Propagar
+    /// (sem registro e com o balanço de branco mudado). Foto redefinida (As Shot, exposição 0) não conta.
     public func isManual(_ p: JobPhoto) -> Bool {
-        guard !p.isAnchor, let path = p.path, let e = entries[path], let now = p.settings else { return false }
+        guard !p.isAnchor, let path = p.path, let now = p.settings else { return false }
         if p.isAsShot && (now["Exposure2012"]?.number ?? 0) == 0 { return false }
-        return !PropagatedRecord.matches(e.tone, now) && !(e.before.map { PropagatedRecord.matches($0, now) } ?? false)
+        guard let e = entries[path] else { return p.whiteBalance != nil && !p.isAsShot }
+        // Sem temperatura no "antes" = estava em As Shot; se não está mais, alguém mexeu.
+        let untouched = e.before.map { ($0["Temperature"] != nil || p.isAsShot) && PropagatedRecord.matches($0, now) } ?? false
+        return !PropagatedRecord.matches(e.tone, now) && !untouched
     }
 
     static func isIdentityCurve(_ v: JSONValue?) -> Bool {
@@ -124,16 +133,6 @@ public struct HistoryEntry: Codable {
         cameras = (try? c.decode([CameraCount].self, forKey: .cameras)) ?? []
         warnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
         errors = (try? c.decode(Int.self, forKey: .errors)) ?? 0
-    }
-
-    /// Data da execução (o nome do arquivo troca ":" por "-").
-    public var parsedDate: Date? {
-        var s = date
-        if let t = s.firstIndex(of: "T") {
-            let time = s[s.index(after: t)...].replacingOccurrences(of: "-", with: ":")
-            s = String(s[...t]) + time
-        }
-        return ISO8601DateFormatter().date(from: s)
     }
 
     public static func loadAll(folder: URL = AuriPaths.history) -> [HistoryEntry] {

@@ -1,8 +1,6 @@
 import Foundation
-#if canImport(ImageIO)
 import ImageIO
 import CoreGraphics
-#endif
 
 public enum ImageLoaderError: Error, CustomStringConvertible {
     case unreadable(String)
@@ -15,7 +13,7 @@ public enum ImageLoaderError: Error, CustomStringConvertible {
         case .unreadable(let p): return "Não consegui abrir o arquivo \(p)"
         case .noMetadata(let p): return "Arquivo sem data de captura: \(p)"
         case .unsupported(let p): return "Formato não suportado neste sistema: \(p)"
-        case .noPreview(let p): return "Sem prévia da câmera para medir (rode Analisar antes de editar): \(p)"
+        case .noPreview(let p): return "Sem prévia da câmera para medir (use Preparar antes de editar): \(p)"
         }
     }
 }
@@ -28,27 +26,18 @@ public enum ImageLoader {
     /// (rápido e sem passar pelas edições do Lightroom, então mostra a cor da cena).
     public static func analyze(_ photo: JobPhoto) throws -> (PhotoMeta, Features) {
         guard let path = photo.path else { throw ImageLoaderError.unreadable(photo.displayName) }
-        if path.lowercased().hasSuffix(".ppm") { return try analyzePPM(path: path, photo: photo) }
-        #if canImport(ImageIO)
         return try analyzeImageIO(path: path)
-        #else
-        throw ImageLoaderError.unsupported(path)
-        #endif
     }
 
     /// Só os dados de captura (EXIF), sem decodificar a imagem.
     public static func readMeta(path: String) throws -> PhotoMeta {
-        #if canImport(ImageIO)
         guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { throw ImageLoaderError.unreadable(path) }
         return try meta(source: src, path: path)
-        #else
-        throw ImageLoaderError.unsupported(path)
-        #endif
     }
 
-    /// Medidas tiradas de uma renderização JPEG feita pelo Lightroom.
-    public static func renderFeatures(renderPath: String) throws -> Features {
-        #if canImport(ImageIO)
+    /// Medidas tiradas de uma renderização JPEG feita pelo Lightroom e, se a foto estiver em As Shot, o balanço de
+    /// branco que o Lightroom usou (vai escrito no JPEG; o plugin não consegue ler esse valor de foto sem edição).
+    public static func renderFeatures(renderPath: String) throws -> (Features, temperature: Double?, tint: Double?) {
         guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: renderPath) as CFURL, nil) else { throw ImageLoaderError.unreadable(renderPath) }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -56,13 +45,14 @@ public enum ImageLoader {
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { throw ImageLoaderError.unreadable(renderPath) }
-        return FeatureExtractor.compute(try rgb(from: cg, path: renderPath))
-        #else
-        throw ImageLoaderError.unsupported(renderPath)
-        #endif
+        func crs(_ key: String) -> String? {
+            CGImageSourceCopyMetadataAtIndex(src, 0, nil).flatMap { CGImageMetadataCopyStringValueWithPath($0, nil, "crs:\(key)" as CFString) as String? }
+        }
+        let asShot = crs("WhiteBalance") == "As Shot"
+        return (FeatureExtractor.compute(try rgb(from: cg, path: renderPath)),
+                asShot ? crs("Temperature").flatMap(Double.init) : nil, asShot ? crs("Tint").flatMap(Double.init) : nil)
     }
 
-    #if canImport(ImageIO)
     static func meta(source src: CGImageSource, path: String) throws -> PhotoMeta {
         let props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
         let exif = (props[kCGImagePropertyExifDictionary] as? [CFString: Any]) ?? [:]
@@ -132,31 +122,6 @@ public enum ImageLoader {
         var rgb = [UInt8](repeating: 0, count: w * h * 3)
         for i in 0..<(w * h) { rgb[i * 3] = rgba[i * 4]; rgb[i * 3 + 1] = rgba[i * 4 + 1]; rgb[i * 3 + 2] = rgba[i * 4 + 2] }
         return RGBImage(width: w, height: h, pixels: rgb)
-    }
-    #endif
-
-    /// PPM (P6) para testes fora do Mac; os dados de captura vêm do próprio job.
-    static func analyzePPM(path: String, photo: JobPhoto) throws -> (PhotoMeta, Features) {
-        let meta = photo.meta ?? PhotoMeta(model: "PPM", time: 0)
-        return (meta, FeatureExtractor.compute(try readPPM(path: path)))
-    }
-
-    static func readPPM(path: String) throws -> RGBImage {
-        guard let data = FileManager.default.contents(atPath: path) else { throw ImageLoaderError.unreadable(path) }
-        let bytes = [UInt8](data)
-        var idx = 0, fields = [String]()
-        while fields.count < 4 && idx < bytes.count {
-            while idx < bytes.count, bytes[idx] == 0x23 { while idx < bytes.count, bytes[idx] != 0x0A { idx += 1 } } // comentário
-            while idx < bytes.count, [0x20, 0x0A, 0x0D, 0x09].contains(bytes[idx]) { idx += 1 }
-            var tok = ""
-            while idx < bytes.count, ![0x20, 0x0A, 0x0D, 0x09].contains(bytes[idx]) { tok.append(Character(UnicodeScalar(bytes[idx]))); idx += 1 }
-            if !tok.isEmpty { fields.append(tok) }
-        }
-        idx += 1
-        guard fields.count == 4, fields[0] == "P6", let w = Int(fields[1]), let h = Int(fields[2]), bytes.count >= idx + w * h * 3 else {
-            throw ImageLoaderError.unreadable(path)
-        }
-        return RGBImage(width: w, height: h, pixels: Array(bytes[idx..<(idx + w * h * 3)]))
     }
 }
 

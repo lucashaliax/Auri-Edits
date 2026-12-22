@@ -280,7 +280,7 @@ function Extras.limparCache(catalog)
     'As Shot guardado, histórico e arquivos temporários.\n\nFicam: a calibração das câmeras, os ajustes do motor ' ..
     'e as medidas das fotos-guia azuis deste projeto.\n\n' ..
     '⚠ Para preparar de novo, as outras fotos precisam estar sem edição (Revelação > Configurações > Redefinir). ' ..
-    'Outros projetos em andamento também precisam disso. As correções feitas à mão deixam de ser reconhecidas no próximo Propagar.'
+    'Outros projetos em andamento também precisam disso. No próximo Propagar, toda foto já editada conta como corrigida à mão: para refazer, desmarque “Não mexer nas que corrigi à mão”.'
   if LrDialogs.confirm('Limpar o cache do Auri Edits?', msg, 'Limpar cache', 'Cancelar') ~= 'ok' then return end
   -- As medidas das fotos-guia azuis ficam: foto já editada não pode ser medida de novo.
   local manter = {}

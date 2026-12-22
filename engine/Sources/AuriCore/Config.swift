@@ -1,104 +1,62 @@
 import Foundation
 
-// Configuração lida e gravada pela janela do plugin (abas Câmeras, Ajustes e Histórico).
+// Configuração lida e gravada pelas Preferências do plugin (câmeras, histórico e cache).
 // O plugin não mexe nos arquivos direto: manda as mudanças para o motor, que guarda o histórico
 // de versões de cada câmera e mantém os arquivos no formato certo.
 
 /// Tudo o que a janela mostra.
 public struct ConfigSnapshot: Codable {
-    public var engineVersion = AuriEngine.version
     public var library: CameraLibrary
-    public var settings: EngineSettings
-    public var defaults = EngineSettings()
-    public var panelKeys = CalibrationValues.panelKeys
     public var history: [HistoryEntry]
-    /// Dados guardados pelo Auri Edits (aba Cache).
-    public var cache: [CacheItem] = []
-    /// Onde ficam a calibração e os ajustes (não entram no cache).
-    public var configFolder = AuriPaths.configDirectory.path
+    /// Dados guardados pelo Auri Edits (Limpar cache).
+    public var cache: [CacheItem]
 
     public static func load(catalog: String? = nil, historyLimit: Int = 15) -> ConfigSnapshot {
-        var s = ConfigSnapshot(library: Store.cameraLibrary(), settings: Store.engineSettings(),
-                               history: Array(HistoryEntry.loadAll().prefix(historyLimit)))
-        s.cache = CacheItem.all(catalog: catalog)
-        return s
+        ConfigSnapshot(library: Store.cameraLibrary(), history: Array(HistoryEntry.loadAll().prefix(historyLimit)),
+                       cache: CacheItem.all(catalog: catalog))
     }
 }
 
 /// Um grupo de arquivos que o Auri Edits guarda e que pode ser limpo (vai para o Lixo).
 public struct CacheItem: Codable, Equatable {
     public var id: String
-    public var name: String
-    public var detail: String
-    /// Aviso mostrado antes de limpar (vazio = pode limpar sem perder nada importante).
-    public var warning: String
     public var bytes: Int64
-    public var files: Int
     public var paths: [String]
 
-    static func size(of url: URL) -> (Int64, Int) {
+    /// Manda para o Lixo. Os testes trocam, para não encher o Lixo do usuário.
+    static var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
+    static func size(of url: URL) -> Int64 {
         let fm = FileManager.default
+        func bytes(_ u: URL) -> Int64 { ((try? fm.attributesOfItem(atPath: u.path)[.size]) as? NSNumber)?.int64Value ?? 0 }
         var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return (0, 0) }
-        if !isDir.boolValue {
-            let n = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)??.int64Value ?? 0
-            return (n, 1)
-        }
-        var total: Int64 = 0, count = 0
-        if let e = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) {
-            for case let f as URL in e {
-                let v = try? f.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-                if v?.isRegularFile == true { total += Int64(v?.fileSize ?? 0); count += 1 }
-            }
-        }
-        return (total, count)
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
+        guard isDir.boolValue, let e = fm.enumerator(at: url, includingPropertiesForKeys: nil) else { return bytes(url) }
+        return e.reduce(0) { total, f in (f as? URL).map { $0.hasDirectoryPath ? total : total + bytes($0) } ?? total }
     }
 
-    static func make(_ id: String, _ name: String, _ detail: String, warning: String = "", _ urls: [URL]) -> CacheItem {
-        var b: Int64 = 0, n = 0
-        var existing = [String]()
-        for u in urls {
-            let (sb, sn) = size(of: u)
-            if sn > 0 || FileManager.default.fileExists(atPath: u.path) { existing.append(u.path) }
-            b += sb; n += sn
-        }
-        return CacheItem(id: id, name: name, detail: detail, warning: warning, bytes: b, files: n, paths: existing)
+    static func make(_ id: String, _ urls: [URL]) -> CacheItem {
+        let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        return CacheItem(id: id, bytes: existing.reduce(0) { $0 + size(of: $1) }, paths: existing.map(\.path))
     }
 
     /// Tudo o que existe, separado entre este catálogo e os outros.
     public static func all(catalog: String?) -> [CacheItem] {
-        let fm = FileManager.default
-        let medidasDir = AuriPaths.supportDirectory.appendingPathComponent("medidas", isDirectory: true)
-        let propDir = AuriPaths.supportDirectory.appendingPathComponent("propagadas", isDirectory: true)
-        let thisMedidas = FeatureCache.url(catalog: catalog)
-        let thisProp = PropagatedRecord.url(catalog: catalog)
-        func others(in dir: URL, except: URL) -> [URL] {
-            ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-                .filter { !$0.lastPathComponent.hasPrefix(".") && $0.lastPathComponent != except.lastPathComponent }
+        let mine = FeatureCache.url(catalog: catalog).lastPathComponent   // o mesmo nome nas três pastas
+        let others = ["medidas", "propagadas", "as-shot"].flatMap { name -> [URL] in
+            let dir = AuriPaths.supportDirectory.appendingPathComponent(name, isDirectory: true)
+            return ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { !$0.lastPathComponent.hasPrefix(".") && $0.lastPathComponent != mine }
         }
-        let antes = "Depois de editar, as fotos não podem ser medidas de novo do jeito certo. Limpe só quando o projeto estiver terminado."
         var items = [CacheItem]()
         if catalog != nil {
-            items.append(make("medidas", "Medidas das fotos deste catálogo",
-                              "Cor e luz de cada foto, tiradas no Analisar. São a base da escolha das âncoras.",
-                              warning: antes, [thisMedidas]))
-            items.append(make("propagadas", "O que foi propagado neste catálogo",
-                              "Curva e tons aplicados em cada foto, para avisar de curva herdada nas âncoras.", [thisProp]))
-            if let r = RunLog.folder(catalog: catalog) {
-                items.append(make("registros", "Registros das últimas rodadas",
-                                  "Cópia do trabalho e da resposta do motor das últimas 10 rodadas, ao lado do catálogo.", [r]))
-            }
+            items.append(make("medidas", [FeatureCache.url(catalog: catalog)]))
+            items.append(make("propagadas", [PropagatedRecord.url(catalog: catalog)]))
+            if let r = RunLog.folder(catalog: catalog) { items.append(make("registros", [r])) }
         }
-        items.append(make("asShot", "Balanço de branco original (As Shot)",
-                          "O As Shot de cada foto, de todos os projetos. Depois da primeira propagação o Lightroom não mostra mais esse valor.",
-                          warning: "Sem ele, fotos já propagadas perdem a referência do As Shot no balanço de branco entre câmeras. Limpe só com os projetos terminados.",
-                          [AuriPaths.asShotCache]))
-        items.append(make("outros", "Medidas de outros catálogos",
-                          "Medidas e registros de propagação de outros catálogos.",
-                          warning: "Se algum desses projetos ainda estiver em andamento, ele vai precisar ser analisado de novo antes de editar.",
-                          others(in: medidasDir, except: thisMedidas) + others(in: propDir, except: thisProp)))
-        items.append(make("historico", "Histórico de propagações", "O resumo de cada propagação (aba Histórico).",
-                          [AuriPaths.history]))
+        items.append(make("asShot", [AuriPaths.asShot(catalog: catalog), AuriPaths.oldAsShot]))
+        items.append(make("outros", others))
+        items.append(make("historico", [AuriPaths.history]))
         return items
     }
 
@@ -108,24 +66,22 @@ public struct CacheItem: Codable, Equatable {
     @discardableResult
     public static func clear(ids: [String], catalog: String?, keep: Set<String> = []) -> Int {
         var n = 0
-        let fm = FileManager.default
+        // Tira o arquivo e grava de volta só as âncoras. false = não sobrou nada para guardar.
+        func trim<T: Encodable>(_ url: URL, _ kept: T, isEmpty: Bool) -> Bool {
+            !isEmpty && (try? trash(url)) != nil && (try? Store.save(kept, to: url)) != nil
+        }
         for item in all(catalog: catalog) where ids.contains(item.id) {
             for p in item.paths {
                 let url = URL(fileURLWithPath: p)
                 var kept = false
-                if !keep.isEmpty && (item.id == "medidas" || item.id == "asShot") {
-                    // Guarda só as âncoras; a versão completa vai para o Lixo.
-                    if item.id == "medidas", var c = Store.load(FeatureCache.self, from: url) {
-                        c.entries = c.entries.filter { keep.contains($0.key) }
-                        kept = !c.entries.isEmpty && (try? fm.trashItem(at: url, resultingItemURL: nil)) != nil
-                            && (try? Store.save(c, to: url)) != nil
-                    } else if item.id == "asShot", var c = Store.load(AsShotCache.self, from: url) {
-                        c.entries = c.entries.filter { keep.contains($0.key) }
-                        kept = !c.entries.isEmpty && (try? fm.trashItem(at: url, resultingItemURL: nil)) != nil
-                            && (try? Store.save(c, to: url)) != nil
-                    }
+                if item.id == "medidas", var c = Store.load(FeatureCache.self, from: url) {
+                    c.entries = c.entries.filter { keep.contains($0.key) }
+                    kept = trim(url, c, isEmpty: c.entries.isEmpty)
+                } else if item.id == "asShot", var c = Store.load(AsShotCache.self, from: url) {
+                    c.entries = c.entries.filter { keep.contains($0.key) }
+                    kept = trim(url, c, isEmpty: c.entries.isEmpty)
                 }
-                if kept || (try? fm.trashItem(at: url, resultingItemURL: nil)) != nil { n += 1 }
+                if kept || (try? trash(url)) != nil { n += 1 }
             }
         }
         return n
@@ -159,25 +115,19 @@ public struct ConfigEdits: Decodable {
     public var add: [String] = []
     /// Câmeras que voltam para a versão anterior da calibração.
     public var restore: [String] = []
-    public var remove: [String] = []
-    public var settings: EngineSettings?
-    public var resetSettings: Bool = false
-    /// Catálogo aberto (para a aba Cache saber o que é deste projeto).
+    /// Catálogo aberto (para o Limpar cache saber o que é deste projeto).
     public var catalog: String?
-    /// Itens da aba Cache para mandar para o Lixo.
+    /// Itens do cache para mandar para o Lixo.
     public var clearCache: [String] = []
     /// Caminhos das âncoras azuis: as medidas e o As Shot delas ficam ao limpar o cache.
     public var keepPaths: [String] = []
 
-    enum CodingKeys: String, CodingKey { case cameras, add, restore, remove, settings, resetSettings, catalog, clearCache, keepPaths }
+    enum CodingKeys: String, CodingKey { case cameras, add, restore, catalog, clearCache, keepPaths }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         cameras = (try? c.decodeIfPresent([Camera].self, forKey: .cameras)) ?? []
         add = (try? c.decodeIfPresent([String].self, forKey: .add)) ?? []
         restore = (try? c.decodeIfPresent([String].self, forKey: .restore)) ?? []
-        remove = (try? c.decodeIfPresent([String].self, forKey: .remove)) ?? []
-        settings = try? c.decodeIfPresent(EngineSettings.self, forKey: .settings)
-        resetSettings = ((try? c.decodeIfPresent(Bool.self, forKey: .resetSettings)) ?? nil) ?? false
         catalog = (try? c.decodeIfPresent(String.self, forKey: .catalog)) ?? nil
         clearCache = ((try? c.decodeIfPresent([String].self, forKey: .clearCache)) ?? nil) ?? []
         keepPaths = ((try? c.decodeIfPresent([String].self, forKey: .keepPaths)) ?? nil) ?? []
@@ -188,7 +138,6 @@ public struct ConfigEdits: Decodable {
         for m in add where !m.isEmpty && lib.calibration(for: m) == nil {
             lib.cameras.append(CameraCalibration(model: m, notes: "Adicionada pelo plugin", updated: date))
         }
-        lib.cameras.removeAll { remove.contains($0.model) && !$0.isReference }
         for m in restore {
             guard let i = lib.cameras.firstIndex(where: { $0.model == m }), let prev = lib.cameras[i].history.popLast() else { continue }
             lib.cameras[i].values = prev.values

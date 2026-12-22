@@ -1,4 +1,5 @@
 import XCTest
+import ImageIO
 @testable import AuriCore
 
 final class AuriCoreTests: XCTestCase {
@@ -104,6 +105,8 @@ final class AuriCoreTests: XCTestCase {
         for name in ["cameras.json", "settings.json"] { try broken.write(to: dir.appendingPathComponent(name)) }
         XCTAssertEqual(Store.cameraLibrary(), .defaults)
         XCTAssertEqual(Store.engineSettings(), EngineSettings())
+        XCTAssertTrue(Store.camerasUnreadable)
+        XCTAssertThrowsError(try Store.saveCameraLibrary(.defaults))   // nem quando a pessoa salva na caixa das câmeras
         for name in ["cameras.json", "settings.json"] {
             XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(name)), broken)
         }
@@ -133,7 +136,21 @@ final class AuriCoreTests: XCTestCase {
         XCTAssertFalse(manual(0.1, 5000))                  // propagação cancelada antes desta foto
         XCTAssertTrue(manual(0.9, 5700))                   // corrigida à mão
         XCTAssertFalse(manual(0, 5200, wb: "As Shot"))     // redefinida
-        XCTAssertFalse(manual(0.9, 5700, path: "/nova"))   // nunca propagada
+        rec.entries["/as-shot"] = .init(anchorName: "a", tone: ["Exposure2012": .number(0.62), "Temperature": .number(5700)], before: ["Exposure2012": .number(0.1)])
+        XCTAssertFalse(manual(0.1, 0, wb: "As Shot", path: "/as-shot"))  // cancelada antes desta foto
+        XCTAssertTrue(manual(0.1, 6200, path: "/as-shot"))               // cancelada, e depois só o balanço mudou
+        XCTAssertTrue(manual(0.9, 5700, path: "/nova"))                  // editada sem nunca ter sido propagada
+        XCTAssertFalse(manual(0.9, 5000, wb: "As Shot", path: "/nova"))  // só um preset, balanço ainda As Shot
+    }
+
+    // Só o ruído foi mexido depois da propagação: também é correção à mão.
+    func testNoiseReductionCountsAsManualEdit() {
+        var rec = PropagatedRecord()
+        rec.entries["/x"] = .init(anchorName: "a", tone: PropagatedRecord.tone(of: ["Exposure2012": .number(0.5), "LuminanceSmoothing": .number(5)]))
+        func manual(_ noise: Double) -> Bool {
+            rec.isManual(JobPhoto(id: "p", path: "/x", isAnchor: false, settings: ["Exposure2012": .number(0.5), "LuminanceSmoothing": .number(noise)], whiteBalance: "Custom"))
+        }
+        XCTAssertTrue(manual(45)); XCTAssertFalse(manual(5))
     }
 
     // Com as cenas marcadas, a âncora da própria cena ganha da mais parecida de outra cena.
@@ -394,23 +411,106 @@ final class AuriCoreTests: XCTestCase {
         XCTAssertEqual(lib.cameras[0].tintOffset, -6)
     }
 
-    func testOldLibraryMigratesToPanelOnly() throws {
-        let json = #"{"version":1,"cameras":[{"model":"Canon EOS R8","isReference":false,"temperatureScale":0.97,"tintOffset":-7,"adjustments":{"RedHue":2,"RedSaturation":-3},"enabled":true,"notes":"pares","updated":"2026-12-18"}]}"#
-        var lib = try JSONDecoder().decode(CameraLibrary.self, from: Data(json.utf8))
-        XCTAssertTrue(lib.migrateToPanelOnly(date: "2026-12-19"))
-        let c = lib.cameras[0]
-        XCTAssertEqual(c.temperatureScale, 1); XCTAssertEqual(c.tintOffset, 0)
-        XCTAssertEqual(c.adjustments["RedHue"], 2); XCTAssertEqual(c.adjustments["RedSaturation"], -3)
-        XCTAssertEqual(c.history.last?.values.tintOffset, -7)   // a antiga fica no histórico
-        XCTAssertEqual(lib.version, CameraLibrary.currentVersion)
-        XCTAssertFalse(lib.migrateToPanelOnly(date: "2026-12-19")) // não migra duas vezes
-    }
-
-    func testHistoryDateAndOldFormat() throws {
+    func testOldHistoryStillLoads() throws {
         let json = #"{"date":"2026-12-18T21-40-05Z","catalog":"/x/Temporary.lrcat","stats":{"targets":10,"alta":8},"cameras":[],"warnings":[],"errors":0}"#
         let e = try JSONDecoder().decode(HistoryEntry.self, from: Data(json.utf8))
         XCTAssertEqual(e.stats.targets, 10)
         XCTAssertEqual(e.stats.media, 0)
-        XCTAssertEqual(e.parsedDate?.timeIntervalSince1970 ?? 0, 1797630005, accuracy: 1)
+    }
+
+    private func feat() -> Features {
+        Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: 0.2, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16))
+    }
+
+    // O Lightroom não informa o As Shot de foto sem edição: vale o guardado no Preparar. Sem ele, avisa.
+    func testOtherCameraUsesAsShotSavedByPreparar() {
+        let guide = JobPhoto(id: "a", path: "/a", isAnchor: true, settings: ["Temperature": .number(6000), "Tint": .number(16)],
+                             whiteBalance: "Custom", temperature: 6000, tint: 16, meta: PhotoMeta(model: "Canon EOS R", time: 0), features: feat())
+        let r8 = JobPhoto(id: "t", path: "/t", isAnchor: false, whiteBalance: "As Shot", meta: PhotoMeta(model: "Canon EOS R8", time: 10), features: feat())
+        func run(_ c: AsShotCache) -> JobResult {
+            Propagator(settings: EngineSettings(), library: .defaults, asShot: c).run(job: Job(photos: [guide, r8])) { _ in throw ImageLoaderError.unreadable("") }
+        }
+        var saved = AsShotCache()
+        saved.entries = ["/a": .init(temperature: 5700, tint: 14, model: "Canon EOS R"), "/t": .init(temperature: 5950, tint: 5, model: "Canon EOS R8")]
+        let ok = run(saved)
+        XCTAssertEqual(ok.results[0].settings["Tint"]?.number, 7)
+        XCTAssertEqual(ok.results[0].settings["Temperature"]?.number ?? 0, 6263, accuracy: 2)
+        XCTAssertFalse(ok.attention)
+        let without = run(AsShotCache())
+        XCTAssertEqual(without.results[0].whiteBalanceNotConverted, true)
+        XCTAssertTrue(without.attention)
+    }
+
+    // Mesma câmera, outro momento: o As Shot da prévia não entra (o automático pula de foto para foto).
+    func testPreviewAsShotDoesNotChangeSameCamera() {
+        let guide = JobPhoto(id: "a", path: "/a", isAnchor: true, settings: ["Temperature": .number(4550), "Tint": .number(10)],
+                             whiteBalance: "Custom", meta: PhotoMeta(model: "Canon EOS R", time: 0), features: feat())
+        let t = JobPhoto(id: "t", path: "/t", isAnchor: false, whiteBalance: "As Shot", meta: PhotoMeta(model: "Canon EOS R", time: 5000), features: feat())
+        func run(_ c: AsShotCache) -> PhotoResult {
+            Propagator(settings: EngineSettings(), library: .defaults, asShot: c).run(job: Job(photos: [guide, t])) { _ in throw ImageLoaderError.unreadable("") }.results[0]
+        }
+        var c = AsShotCache()
+        c.entries = ["/a": .init(temperature: 4550, tint: 10, model: "Canon EOS R", preview: true), "/t": .init(temperature: 3850, tint: 15, model: "Canon EOS R", preview: true)]
+        XCTAssertEqual(run(c).settings["Temperature"]?.number, 4550); XCTAssertEqual(run(c).settings["Tint"]?.number, 10)
+        XCTAssertEqual(run(c).settings["Temperature"]?.number, run(AsShotCache()).settings["Temperature"]?.number)
+    }
+
+    // O Lightroom escreve o balanço de branco usado dentro do JPEG da prévia.
+    func testAsShotIsReadFromLightroomPreview() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("auri-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func write(_ wb: String) throws {
+            let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:WhiteBalance=\"\(wb)\" crs:Temperature=\"5950\" crs:Tint=\"+5\"/></rdf:RDF></x:xmpmeta>"
+            let ctx = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+            CGImageDestinationAddImageAndMetadata(dest, ctx.makeImage()!, CGImageMetadataCreateFromXMPData(Data(xmp.utf8) as CFData), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+        }
+        try write("As Shot")
+        let r = try ImageLoader.renderFeatures(renderPath: url.path)
+        XCTAssertEqual(r.temperature, 5950); XCTAssertEqual(r.tint, 5)
+        try write("Custom")   // foto já editada: não é As Shot
+        XCTAssertNil(try ImageLoader.renderFeatures(renderPath: url.path).temperature)
+    }
+
+    // A janela e o Propagar precisam concordar: âncora em preto e branco não atende a cena.
+    func testBlackAndWhiteAnchorDoesNotCoverScene() {
+        func p(_ id: String, _ t: Double, anchor: Bool = false, bw: Bool = false) -> JobPhoto {
+            JobPhoto(id: id, name: id, isAnchor: anchor, settings: anchor ? ["Temperature": .number(5000), "Tint": .number(5), "ConvertToGrayscale": .bool(bw)] : nil,
+                     meta: PhotoMeta(model: "Canon EOS R", time: t), features: feat())
+        }
+        let g1 = p("g1", 0, anchor: true), g2 = p("g2", 5000, anchor: true, bw: true)
+        let job = Job(photos: [g1, p("a", 10), g2, p("b", 5010)], sceneStarts: [g1, g2])
+        let e = Propagator(settings: EngineSettings(), library: .defaults)
+        XCTAssertEqual(e.scenes(job: job, analyze: { _ in throw ImageLoaderError.unreadable("") }, options: SceneOptions()).scenesWithoutAnchor, 1)
+        XCTAssertEqual(e.run(job: job) { _ in throw ImageLoaderError.unreadable("") }.stats.otherScene, 1)
+    }
+
+    // Limpar o cache joga fora tudo, menos as medidas e o As Shot das fotos-guia. A calibração não entra.
+    func testClearCacheKeepsAnchors() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auri-test-\(UUID().uuidString)")
+        let oldTrash = CacheItem.trash
+        defer { try? FileManager.default.removeItem(at: dir); unsetenv("AURI_CONFIG_DIR"); unsetenv("AURI_SUPPORT_DIR"); CacheItem.trash = oldTrash }
+        setenv("AURI_CONFIG_DIR", dir.appendingPathComponent("cal").path, 1); setenv("AURI_SUPPORT_DIR", dir.appendingPathComponent("sup").path, 1)
+        CacheItem.trash = { try FileManager.default.removeItem(at: $0) }
+        let cat = dir.appendingPathComponent("x.lrcat").path
+        func fill(_ catalog: String) throws {
+            var c = FeatureCache(), s = AsShotCache()
+            for k in ["/guia", "/foto"] {
+                c.entries[k] = .init(features: feat(), meta: nil, source: "lightroom")
+                s.entries[k] = .init(temperature: 5000, tint: 5, model: "R")
+            }
+            try c.save(catalog: catalog); try Store.save(s, to: AuriPaths.asShot(catalog: catalog))
+        }
+        try fill(cat); try fill("/outro.lrcat"); try Store.save(PropagatedRecord(), to: PropagatedRecord.url(catalog: cat))
+        try Store.saveCameraLibrary(.defaults)
+        let items = CacheItem.all(catalog: cat)
+        XCTAssertGreaterThan(items.first { $0.id == "medidas" }!.bytes, 0)
+        CacheItem.clear(ids: items.map(\.id), catalog: cat, keep: ["/guia"])
+        XCTAssertEqual(Array(FeatureCache.load(catalog: cat).entries.keys), ["/guia"])
+        XCTAssertEqual(Array(Store.asShot(catalog: cat).entries.keys), ["/guia"])
+        XCTAssertTrue(FeatureCache.load(catalog: "/outro.lrcat").entries.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: PropagatedRecord.url(catalog: cat).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: AuriPaths.cameras.path))
     }
 }

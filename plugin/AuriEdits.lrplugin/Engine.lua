@@ -7,25 +7,13 @@ local LrTasks = import 'LrTasks'
 
 local Engine = {}
 
--- O motor vai dentro do plugin, na pasta bin.
-local candidatos = {
-  function() return LrPathUtils.child(LrPathUtils.child(_PLUGIN.path, 'bin'), 'auri-engine') end,
-}
-
+-- O motor vai dentro do plugin, na pasta bin. nil se não estiver lá.
 function Engine.path()
-  for _, f in ipairs(candidatos) do
-    local p = f()
-    if p and LrFileUtils.exists(p) == 'file' then return p end
-  end
-  return nil
+  local p = LrPathUtils.child(LrPathUtils.child(_PLUGIN.path, 'bin'), 'auri-engine')
+  return LrFileUtils.exists(p) == 'file' and p or nil
 end
 
 local function q(s) return '"' .. tostring(s):gsub('"', '\\"') .. '"' end
-
-function Engine.supportDir()
-  return LrPathUtils.child(LrPathUtils.child(LrPathUtils.getStandardFilePath('home'),
-    'Library/Application Support'), 'Auri Edits')
-end
 
 -- Pasta que não pode se perder (calibração das câmeras e ajustes do motor), ao lado do plugin:
 --   Lightroom Plugins/Auri Edits/AuriEdits.lrplugin

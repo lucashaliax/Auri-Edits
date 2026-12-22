@@ -17,7 +17,7 @@ public struct JobPhoto: Codable {
     /// Opcional: dados já medidos (testes e reprocessamento).
     public var meta: PhotoMeta?
     public var features: Features?
-    /// Renderização JPEG feita pelo Lightroom (passo Analisar).
+    /// Renderização JPEG feita pelo Lightroom (passo Preparar).
     public var renderPath: String?
     /// Horário de captura como o Lightroom mostra (segundos desde 2001), já com
     /// correções de relógio feitas no catálogo. Tem prioridade sobre o EXIF do arquivo.
@@ -63,6 +63,8 @@ public struct JobPhoto: Codable {
         return out
     }
 
+    /// Foto em preto e branco: não serve de âncora para as coloridas.
+    public var isBlackAndWhite: Bool { settings?["ConvertToGrayscale"]?.bool ?? false }
     public var isAsShot: Bool { (whiteBalance ?? "").lowercased().replacingOccurrences(of: " ", with: "") == "asshot" }
     public var displayName: String { name ?? path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? id }
 }
@@ -110,6 +112,8 @@ public struct PhotoResult: Codable {
     public var otherCamera: Bool
     /// A cena da foto não tem âncora: usou a de outra cena.
     public var otherScene: Bool
+    /// true = âncora de outra câmera, mas sem o As Shot das duas: o balanço de branco foi copiado sem converter.
+    public var whiteBalanceNotConverted: Bool?
     public var settings: DevelopSettings
 }
 
@@ -179,9 +183,11 @@ public struct JobResult: Codable {
     public var errors: [PhotoError] = []
     public var cameras: [CameraCount] = []
     public var warnings: [String] = []
+    /// Algum aviso é importante: o plugin mostra o resumo mesmo quando deu tudo certo.
+    public var attention = false
     public var stats = JobStats()
 }
 
 public enum AuriEngine {
-    public static let version = "1.0.0"
+    public static let version = "1.0.1"
 }
