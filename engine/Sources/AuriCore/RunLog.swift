@@ -35,13 +35,22 @@ public struct PropagatedRecord: Codable {
     public struct Entry: Codable {
         public var anchorName: String
         public var tone: [String: JSONValue]
-        public init(anchorName: String, tone: [String: JSONValue]) { self.anchorName = anchorName; self.tone = tone }
+        /// Como a foto estava antes: se a propagação for cancelada no meio, ela ainda está assim.
+        public var before: [String: JSONValue]?
+        public init(anchorName: String, tone: [String: JSONValue], before: [String: JSONValue]? = nil) {
+            self.anchorName = anchorName; self.tone = tone; self.before = before
+        }
     }
     public var entries: [String: Entry] = [:]
     public init() {}
 
-    public static let toneKeys = ["ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue",
-                                  "Shadows2012", "Highlights2012", "Blacks2012", "Whites2012", "Contrast2012"]
+    /// Ajustes comparados para saber se a foto foi corrigida à mão. Mesma lista de Comum.CHAVES_EDICAO (plugin).
+    public static let keys = ["ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue",
+                              "Shadows2012", "Highlights2012", "Blacks2012", "Whites2012", "Contrast2012",
+                              "Exposure2012", "Temperature", "Tint", "Texture", "Clarity2012", "Dehaze", "Vibrance", "Saturation"]
+        + ["Hue", "Saturation", "Luminance"].flatMap { kind in
+            ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"].map { "\(kind)Adjustment\($0)" }
+        }
 
     public static func url(catalog: String?) -> URL {
         let cache = FeatureCache.url(catalog: catalog)
@@ -51,8 +60,28 @@ public struct PropagatedRecord: Codable {
 
     public static func tone(of s: DevelopSettings) -> [String: JSONValue] {
         var out = [String: JSONValue]()
-        for k in toneKeys { if let v = s[k] { out[k] = v } }
+        for k in keys { if let v = s[k] { out[k] = v } }
         return out
+    }
+
+    /// A foto está com estes valores? Compara só o que existe dos dois lados, com folga de arredondamento.
+    static func matches(_ values: [String: JSONValue], _ now: DevelopSettings) -> Bool {
+        func close(_ a: JSONValue, _ b: JSONValue, _ tol: Double) -> Bool {
+            if case .array(let x) = a, case .array(let y) = b { return x.count == y.count && zip(x, y).allSatisfy { close($0, $1, tol) } }
+            guard let x = a.number, let y = b.number else { return a == b }
+            return abs(x - y) <= tol
+        }
+        return values.allSatisfy { k, v in
+            guard let n = now[k] else { return true }
+            return close(v, n, k == "Exposure2012" ? 0.011 : (k == "Temperature" ? 5 : 0.5))
+        }
+    }
+
+    /// Foto propagada e depois corrigida à mão. Foto redefinida (As Shot, exposição 0) não conta.
+    public func isManual(_ p: JobPhoto) -> Bool {
+        guard !p.isAnchor, let path = p.path, let e = entries[path], let now = p.settings else { return false }
+        if p.isAsShot && (now["Exposure2012"]?.number ?? 0) == 0 { return false }
+        return !PropagatedRecord.matches(e.tone, now) && !(e.before.map { PropagatedRecord.matches($0, now) } ?? false)
     }
 
     static func isIdentityCurve(_ v: JSONValue?) -> Bool {

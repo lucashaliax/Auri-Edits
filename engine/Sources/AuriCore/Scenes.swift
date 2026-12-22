@@ -132,12 +132,7 @@ extension Propagator {
         let anchors = all.filter { $0.photo.isAnchor }
         out.anchors = anchors.count
 
-        // Câmera = modelo + número de série (quando houver).
-        func key(_ a: Analyzed) -> String {
-            if let s = a.photo.cameraSerial, !s.isEmpty { return a.meta.model + " #" + s }
-            return a.meta.model
-        }
-        let byCam = Dictionary(grouping: all, by: key)
+        let byCam = Dictionary(grouping: all, by: { $0.body })
         let cover = o.coverBelow ?? settings.highConfidenceBelow
 
         // Cenas de todas as câmeras em ordem de horário: a sugestão de uma câmera já conta como

@@ -15,6 +15,16 @@ local Comum = {}
 Comum.COLECAO_SUGERIDAS = 'Auri Edits · Editar estas'
 Comum.COLECAO_REVISAO = 'Auri Edits · Revisar'
 
+-- Ajustes que dizem se uma foto propagada foi corrigida à mão. Mesma lista de PropagatedRecord.keys (motor).
+Comum.CHAVES_EDICAO = { 'ToneCurvePV2012', 'ToneCurvePV2012Red', 'ToneCurvePV2012Green', 'ToneCurvePV2012Blue',
+  'Shadows2012', 'Highlights2012', 'Blacks2012', 'Whites2012', 'Contrast2012',
+  'Exposure2012', 'Temperature', 'Tint', 'Texture', 'Clarity2012', 'Dehaze', 'Vibrance', 'Saturation' }
+for _, tipo in ipairs { 'Hue', 'Saturation', 'Luminance' } do
+  for _, cor in ipairs { 'Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta' } do
+    Comum.CHAVES_EDICAO[#Comum.CHAVES_EDICAO + 1] = tipo .. 'Adjustment' .. cor
+  end
+end
+
 function Comum.plural(n, um, varios) return tostring(n) .. ' ' .. (n == 1 and um or varios) end
 
 function Comum.ehAzul(raw, fmt)
@@ -56,6 +66,19 @@ function Comum.fotosSelecionadas(catalog)
   return catalog:getTargetPhotos() or {}
 end
 
+-- As fotos mais as âncoras azuis do projeto que ficaram fora delas.
+function Comum.comAncorasDoProjeto(catalog, fotos)
+  local vistas, todas = {}, {}
+  for _, photo in ipairs(fotos) do vistas[photo.localIdentifier] = true; todas[#todas + 1] = photo end
+  local projeto = Comum.fotosDoProjeto(catalog)
+  local raw = catalog:batchGetRawMetadata(projeto, { 'colorNameForLabel' })
+  local fmt = catalog:batchGetFormattedMetadata(projeto, { 'label' })
+  for _, photo in ipairs(projeto) do
+    if not vistas[photo.localIdentifier] and Comum.ehAzul(raw[photo], fmt[photo]) then todas[#todas + 1] = photo end
+  end
+  return todas
+end
+
 -- Metadados formatados com o número de série da câmera, quando o Lightroom tiver esse campo.
 function Comum.formatados(catalog, fotos, chaves)
   local comSerie = { 'cameraSerialNumber' }
@@ -66,16 +89,17 @@ function Comum.formatados(catalog, fotos, chaves)
 end
 
 -- Lê do catálogo o que o motor precisa de cada foto.
--- opcoes.ajustes: manda os ajustes das âncoras; opcoes.balanco: manda o balanço de branco de todas.
+-- opcoes.ajustes: manda os ajustes das âncoras; opcoes.balanco: manda o balanço de branco e os
+-- ajustes principais de todas. Rejeitadas (bandeira preta), vídeos e cópias virtuais ficam de fora.
 function Comum.coletar(catalog, fotos, opcoes, progresso)
   opcoes = opcoes or {}
-  local raw = catalog:batchGetRawMetadata(fotos, { 'path', 'colorNameForLabel', 'isVirtualCopy', 'fileFormat', 'dateTimeOriginal' })
+  local raw = catalog:batchGetRawMetadata(fotos, { 'path', 'colorNameForLabel', 'isVirtualCopy', 'fileFormat', 'dateTimeOriginal', 'pickStatus' })
   local fmt = Comum.formatados(catalog, fotos, { 'fileName', 'cameraModel', 'label' })
   local lista, porId = {}, {}
   local n = { ancoras = 0, alvos = 0, ignoradas = 0 }
   for i, photo in ipairs(fotos) do
     local r, m = raw[photo] or {}, fmt[photo] or {}
-    if r.fileFormat == 'VIDEO' or r.isVirtualCopy or not r.path then
+    if r.fileFormat == 'VIDEO' or r.isVirtualCopy or not r.path or r.pickStatus == -1 then
       n.ignoradas = n.ignoradas + 1
     else
       local id = tostring(photo.localIdentifier)
@@ -91,7 +115,12 @@ function Comum.coletar(catalog, fotos, opcoes, progresso)
         item.whiteBalance = dev.WhiteBalance
         item.temperature = tonumber(dev.Temperature)
         item.tint = tonumber(dev.Tint)
-        if opcoes.ajustes and azul then item.settings = Comum.ajustesSimples(dev) end
+        if azul then
+          if opcoes.ajustes then item.settings = Comum.ajustesSimples(dev) end
+        else
+          item.settings = {}
+          for _, k in ipairs(Comum.CHAVES_EDICAO) do item.settings[k] = dev[k] end
+        end
       end
       lista[#lista + 1] = item
       porId[id] = { photo = photo, label = azul and 'blue' or r.colorNameForLabel, item = item }

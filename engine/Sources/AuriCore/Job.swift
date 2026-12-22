@@ -8,7 +8,7 @@ public struct JobPhoto: Codable {
     public var name: String?
     /// Rótulo azul.
     public var isAnchor: Bool
-    /// Ajustes de revelação atuais (só das âncoras).
+    /// Ajustes de revelação atuais (âncoras: todos; outras fotos: só os de PropagatedRecord.keys).
     public var settings: DevelopSettings?
     /// Balanço de branco atual: "As Shot", "Custom"...
     public var whiteBalance: String?
@@ -70,6 +70,8 @@ public struct JobPhoto: Codable {
 public struct JobOptions: Codable {
     public var adjustExposure: Bool?
     public var applyCameraCalibration: Bool?
+    /// Não mexe nas fotos corrigidas à mão depois da última propagação.
+    public var keepManualEdits: Bool?
     /// Sensibilidade da divisão em cenas, 1 (menos cenas) a 5 (mais cenas).
     public var sceneSensitivity: Int?
     public init(adjustExposure: Bool? = nil, applyCameraCalibration: Bool? = nil) {
@@ -161,6 +163,8 @@ public struct JobResult: Codable {
     public var results: [PhotoResult] = []
     /// Só o painel Calibração a gravar nas âncoras (o resto da âncora não muda).
     public var anchorUpdates: [AnchorUpdate] = []
+    /// Fotos corrigidas à mão que ficaram como estavam.
+    public var kept: [String] = []
     public var errors: [PhotoError] = []
     public var cameras: [CameraCount] = []
     public var warnings: [String] = []
@@ -168,5 +172,5 @@ public struct JobResult: Codable {
 }
 
 public enum AuriEngine {
-    public static let version = "0.6.12"
+    public static let version = "0.6.13"
 }

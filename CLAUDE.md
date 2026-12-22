@@ -17,7 +17,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 ## Compilar e testar
 
 - Xcode instalado. Sempre usar `--scratch-path "$HOME/Library/Caches/Auri Edits Build/<engine|engine-debug>"`
-  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (23 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
+  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (26 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
 - Não há Lua no Mac: conferir os .lua por balanço de blocos e sintaxe com cuidado.
 - O usuário instala e testa no Lightroom. **Não operar o Lightroom.**
 
@@ -58,4 +58,15 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
   (ignora os pulos do AWB; decisão do usuário em 20/12/2026). Mesma câmera em outro momento: relativo ao As Shot.
 - Outra câmera: temperatura × (As Shot alvo / As Shot âncora) e tint + (diferença de As Shot).
   Offsets medidos por pixel foram testados e rejeitados (ruído entre ambientes).
-- Painel: remove o da câmera da âncora (se ela já tinha) e soma o da câmera alvo.
+- Painel: remove o da câmera da âncora (se ela já tinha) e soma o da câmera alvo. Vale por controle:
+  âncora só com RedHue mexido ainda recebe o RedSaturation (`Propagator.isSet`).
+
+## Decisões de uso (22/12/2026)
+
+- O plugin não põe nem tira rótulo de cor; o usuário usa só o azul (âncora). A coleção "Revisar" é
+  atualizada a cada Propagar: saem as fotos da rodada, entram as de confiança média/baixa e as que falharam.
+- Rejeitadas (bandeira preta) ficam fora de tudo (`Comum.coletar`).
+- Propagar pergunta toda vez se mantém as fotos corrigidas à mão (`PropagatedRecord.isManual`).
+- Menu Propagar: edita só as selecionadas, com as âncoras do projeto inteiro.
+- Cena = mesmo lugar e mesma luz, em sequência; pose, pessoas e enquadramento não abrem cena.
+  O Propagar ainda ignora as cenas (P1 em `PROBLEMAS-E-DESCOBERTAS.md`): gabarito e protótipos em `testes/cenas-gabarito/`.

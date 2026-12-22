@@ -43,7 +43,8 @@ function Passos.analisar(catalog, fotos, soSelecionadas)
     if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
   end
 
-  local _, qtd = Cenas.montarColecao(catalog, porId, res.suggestedIds, soSelecionadas and fotos or nil)
+  local col, qtd = Cenas.montarColecao(catalog, porId, res.suggestedIds, soSelecionadas and fotos or nil)
+  if not col then return 'Não consegui atualizar a coleção “' .. Comum.COLECAO_SUGERIDAS .. '”: ' .. tostring(qtd), false end
   local linhas = {}
   if soSelecionadas then
     linhas[#linhas + 1] = 'Analisadas só as ' .. plural(#fotos, 'foto selecionada', 'fotos selecionadas') .. '.'

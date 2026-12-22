@@ -1,4 +1,4 @@
-# Auri Edits (v0.6.12)
+# Auri Edits (v0.6.13)
 
 Plugin do Lightroom Classic. Tudo fica dentro do Lightroom: analisar, sugerir âncoras,
 propagar, câmeras, ajustes do motor e histórico. O motor (`auri-engine`) vai dentro do
@@ -24,7 +24,7 @@ O plugin fica em `Lightroom Plugins/Auri Edits/`, igual ao Snapshotter:
 
 Para atualizar: feche o Lightroom (Cmd+Q), substitua só `Auri Edits/AuriEdits.lrplugin`
 pelo de `Compilado` e abra o Lightroom. Em Arquivo > Gerenciador de plug-ins > Auri Edits,
-a linha "Motor" deve mostrar 0.6.12.
+a linha "Motor" deve mostrar 0.6.13.
 
 ## 3. Menu (Biblioteca > Extras de plug-in, ou Arquivo > Extras de plug-in)
 
@@ -32,7 +32,12 @@ a linha "Motor" deve mostrar 0.6.12.
 - **Analisar**: mede as fotos do projeto e sugere as âncoras (igual ao passo 1).
 - **Analisar selecionadas**: o mesmo, só com as fotos selecionadas. Na coleção "Editar estas",
   só as sugestões dessas fotos são trocadas; as do resto do projeto ficam.
-- **Propagar…**: aplica as edições das âncoras azuis nas fotos selecionadas.
+- **Propagar…**: aplica as edições nas fotos selecionadas. Valem todas as âncoras azuis do
+  projeto, mesmo as que não estão selecionadas.
+
+As fotos rejeitadas (bandeira preta) ficam de fora de tudo. O plugin não mexe em rótulos de
+cor: as fotos para revisar entram e saem sozinhas da coleção "Auri Edits · Revisar" a cada
+propagação. A janela do Propagar pergunta se mantém as fotos que você corrigiu à mão.
 
 ## 4. A janela
 

@@ -16,6 +16,8 @@ struct Analyzed {
     let meta: PhotoMeta
     let features: Features
     let sqrtHist: [Double]
+    /// Corpo da câmera: modelo + número de série (quando houver).
+    var body: String { (photo.cameraSerial ?? "").isEmpty ? meta.model : meta.model + " #" + photo.cameraSerial! }
 }
 
 public final class Propagator {
@@ -153,7 +155,7 @@ public final class Propagator {
                 let d = distance(t, a) + (other ? settings.otherCameraPenalty : 0)
                 if best == nil || d < best!.0 { best = (d, a, other) }
                 let dt = abs(a.meta.time - t.meta.time)
-                if !other && dt <= settings.sceneWindowSeconds && (nearest == nil || dt < nearest!.dt) { nearest = (dt, d, a) }
+                if a.body == t.body && dt <= settings.sceneWindowSeconds && (nearest == nil || dt < nearest!.dt) { nearest = (dt, d, a) }
             }
             // Na mesma sequência, a âncora mais próxima no tempo ganha, a menos que outra seja
             // claramente mais parecida (evita fotos vizinhas pulando entre duas âncoras).
@@ -174,7 +176,7 @@ public final class Propagator {
         for a in anchors { used0[a.photo.id] = a.photo.id }
         for r in out.compactMap({ $0 }) { used0[r.id] = r.anchorId }
         let indexById = Dictionary(targets.indices.map { (targets[$0].photo.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for (_, seq) in Dictionary(grouping: all.filter { used0[$0.photo.id] != nil }, by: { $0.meta.model }) {
+        for (_, seq) in Dictionary(grouping: all.filter { used0[$0.photo.id] != nil }, by: { $0.body }) {
             let s0 = seq.sorted { $0.meta.time < $1.meta.time }
             guard s0.count >= 3 else { continue }
             for j in 1..<(s0.count - 1) {
@@ -195,11 +197,8 @@ public final class Propagator {
             for a in anchorsAll {
                 guard let c = library.calibration(for: a.meta.model), !c.isNeutral else { continue }
                 let anc = a.photo.settings ?? [:]
-                if Propagator.isPanelCalibrated(anc, camera: c) { continue }
                 var upd = DevelopSettings()
-                for (k, v) in c.adjustments where v != 0 {
-                    upd[k] = .number(max(-100, min(100, (anc[k]?.number ?? 0) + v)))
-                }
+                for (k, v) in c.adjustments where v != 0 && !Propagator.isSet(anc, k) { upd[k] = .number(v) }
                 if !upd.isEmpty {
                     result.anchorUpdates.append(AnchorUpdate(id: a.photo.id, name: a.photo.displayName, settings: upd))
                 }
@@ -229,11 +228,9 @@ public final class Propagator {
         return (near.1, near.2)
     }
 
-    /// A âncora já tem o painel Calibração da câmera (aplicado pelo plugin ou à mão):
-    /// algum dos ajustes da calibração está diferente de zero.
-    static func isPanelCalibrated(_ anc: DevelopSettings, camera c: CameraCalibration) -> Bool {
-        c.adjustments.contains { $0.value != 0 && (anc[$0.key]?.number ?? 0) != 0 }
-    }
+    /// Este controle do painel Calibração já foi aplicado na âncora (pelo plugin ou à mão).
+    /// Vale por controle: âncora só com RedHue mexido ainda precisa do RedSaturation da câmera.
+    static func isSet(_ anc: DevelopSettings, _ key: String) -> Bool { (anc[key]?.number ?? 0) != 0 }
 
     // MARK: - Ajustes de uma foto
 
@@ -303,8 +300,8 @@ public final class Propagator {
             let tc = library.calibration(for: t.meta.model).flatMap { $0.isNeutral ? nil : $0 }
             let ac = library.calibration(for: a.meta.model).flatMap { $0.isNeutral ? nil : $0 }
             var adds = [String: Double]()
-            if let c = ac, Propagator.isPanelCalibrated(anc, camera: c) {
-                for (k, v) in c.adjustments { adds[k, default: 0] -= v }
+            if let c = ac {
+                for (k, v) in c.adjustments where Propagator.isSet(anc, k) { adds[k, default: 0] -= v }
             }
             if let c = tc { for (k, v) in c.adjustments { adds[k, default: 0] += v } }
             for (k, v) in adds where v != 0 {

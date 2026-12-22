@@ -88,6 +88,46 @@ final class AuriCoreTests: XCTestCase {
         }
     }
 
+    // Âncora R8 só com RedHue mexido à mão: o RedSaturation da câmera ainda falta, e nada sai invertido em outra câmera.
+    func testPanelIsCheckedPerControl() {
+        let f = Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: 0.1, gm: 0.1, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16))
+        let a = JobPhoto(id: "a", isAnchor: true, settings: ["RedHue": .number(6), "RedSaturation": .number(0)], meta: PhotoMeta(model: "Canon EOS R8", time: 0), features: f)
+        let r8 = JobPhoto(id: "r8", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R8", time: 10), features: f)
+        let r = JobPhoto(id: "r", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 10), features: f)
+        let out = Propagator(settings: EngineSettings(), library: .defaults).run(job: Job(photos: [a, r8, r])) { _ in throw ImageLoaderError.unsupported("") }
+        XCTAssertEqual(out.anchorUpdates.first?.settings, ["RedSaturation": .number(-3)])
+        func value(_ id: String, _ k: String) -> Double? { out.results.first { $0.id == id }?.settings[k]?.number }
+        XCTAssertEqual(value("r8", "RedHue"), 6); XCTAssertEqual(value("r8", "RedSaturation"), -3)
+        XCTAssertEqual(value("r", "RedHue"), 4); XCTAssertEqual(value("r", "RedSaturation"), 0)
+    }
+
+    func testManualEditAfterPropagationIsRecognized() {
+        var rec = PropagatedRecord()
+        rec.entries["/x"] = .init(anchorName: "a", tone: ["Exposure2012": .number(0.62), "Temperature": .number(5700)],
+                                  before: ["Exposure2012": .number(0.1), "Temperature": .number(5000)])
+        func manual(_ e: Double, _ t: Double, wb: String = "Custom", path: String = "/x") -> Bool {
+            rec.isManual(JobPhoto(id: "p", path: path, isAnchor: false, settings: ["Exposure2012": .number(e), "Temperature": .number(t)], whiteBalance: wb))
+        }
+        XCTAssertFalse(manual(0.62, 5701))                 // como o plugin deixou
+        XCTAssertFalse(manual(0.1, 5000))                  // propagação cancelada antes desta foto
+        XCTAssertTrue(manual(0.9, 5700))                   // corrigida à mão
+        XCTAssertFalse(manual(0, 5200, wb: "As Shot"))     // redefinida
+        XCTAssertFalse(manual(0.9, 5700, path: "/nova"))   // nunca propagada
+    }
+
+    // Dois corpos do mesmo modelo não são vizinhos um do outro.
+    func testSameModelBodiesAreSeparate() {
+        func f(_ rb: Double) -> Features { Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }
+        func photo(_ id: String, _ t: Double, _ rb: Double, _ serial: String, anchor: Bool = false) -> JobPhoto {
+            var p = JobPhoto(id: id, isAnchor: anchor, settings: anchor ? [:] : nil, meta: PhotoMeta(model: "Canon EOS R", time: t), features: f(rb))
+            p.cameraSerial = serial; return p
+        }
+        let job = Job(photos: [photo("a1", -5, 0.2, "1", anchor: true), photo("a2", 300, 1.2, "2", anchor: true),
+                               photo("p", 0, 0.2, "1"), photo("m", 10, 1.2, "2"), photo("n", 20, 0.2, "1")])
+        let r = Propagator(settings: EngineSettings(), library: .defaults).run(job: job) { _ in throw ImageLoaderError.unsupported("") }
+        XCTAssertEqual(r.results.first { $0.id == "m" }?.anchorId, "a2")
+    }
+
     // Sequência do véu: mais branco no quadro, brancos no mesmo lugar do histograma → exposição da âncora.
     func testWhitesInHistogramLimitExposureCompensation() {
         func f(_ logmean: Double, _ p95: Double) -> Features { Features(logmean: logmean, p5: -5, p50: -2, p95: p95, clip: 0.03, rb: 0.1, gm: 0.1, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }

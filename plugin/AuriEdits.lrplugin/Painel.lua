@@ -75,10 +75,10 @@ local AJUSTES = {
       { key = 'whiteBalanceSlope', nome = 'Acompanhar a luz', min = 0, max = 0.5, casas = 2 },
     } },
   { grupo = 'Confiança', coluna = 2,
-    ajuda = 'Nota da foto em relação à âncora. Abaixo do primeiro valor: sem rótulo. Até o segundo: amarelo. Acima: vermelho.',
+    ajuda = 'Nota da foto em relação à âncora. Abaixo do primeiro valor: alta. Até o segundo: média. Acima: baixa. Média e baixa vão para a coleção Revisar.',
     itens = {
-      { key = 'highConfidenceBelow', nome = 'Sem rótulo abaixo de', min = 0.5, max = 10, casas = 1 },
-      { key = 'mediumConfidenceBelow', nome = 'Amarelo abaixo de', min = 1, max = 20, casas = 1 },
+      { key = 'highConfidenceBelow', nome = 'Alta abaixo de', min = 0.5, max = 10, casas = 1 },
+      { key = 'mediumConfidenceBelow', nome = 'Média abaixo de', min = 1, max = 20, casas = 1 },
     } },
   { grupo = 'Exposição', coluna = 2,
     ajuda = 'Quanto da diferença de brilho entre a foto e a âncora é compensado. Na mesma cena compensa mais.',
@@ -265,7 +265,7 @@ local function mostrarJanela(est)
       f:group_box {
         title = '3. Propagar', width = LARG,
         texto(st3, cor3),
-        nota('Cada foto recebe a edição da âncora mais parecida, de qualquer câmera. Amarelo = vale uma olhada · Vermelho = revisar.'),
+        nota('Cada foto recebe a edição da âncora mais parecida, de qualquer câmera. As que merecem revisão vão para a coleção “' .. Comum.COLECAO_REVISAO .. '”.'),
         f:row {
           f:spacer { width = CAIXA - 180 - 10 },
           botao('Propagar…', 'propagar', ancoras > 0 and alvos > 0, 180),
@@ -400,7 +400,7 @@ local function mostrarJanela(est)
     local hist = cfg.history or {}
     local abaHistorico
     -- colunas: título, largura (pontos)
-    local COLS = { { 'Quando', 100 }, { 'Catálogo', 150 }, { 'Fotos', 60 }, { 'Alta · Amarelo · Verm.', 170 },
+    local COLS = { { 'Quando', 100 }, { 'Catálogo', 150 }, { 'Fotos', 60 }, { 'Alta · Média · Baixa', 170 },
       { 'Âncoras', 80 }, { 'Outra câmera', 110 } }
     if #hist == 0 then
       abaHistorico = f:column { width = LARG, nota('Nenhuma propagação ainda.', LARG) }
@@ -605,7 +605,7 @@ local function janela()
         'As Shot guardado, histórico e arquivos temporários.\n\nFicam: a calibração das câmeras, os ajustes do motor ' ..
         'e as medidas das âncoras azuis deste projeto.\n\n' ..
         '⚠ Para analisar de novo, as outras fotos precisam estar sem edição (Revelação > Configurações > Redefinir). ' ..
-        'Outros projetos em andamento também precisam disso.'
+        'Outros projetos em andamento também precisam disso. As correções feitas à mão deixam de ser reconhecidas no próximo Propagar.'
       if LrDialogs.confirm('Limpar o cache do Auri Edits?', msg, 'Limpar cache', 'Cancelar') == 'ok' then
         local ids = {}
         for _, c in ipairs(r.cache or {}) do ids[#ids + 1] = c.id end

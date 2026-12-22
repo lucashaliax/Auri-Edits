@@ -119,8 +119,15 @@ case "propagate":
         fail("uso: auri-engine propagate --job job.json --out result.json")
     }
     guard let data = FileManager.default.contents(atPath: jobPath) else { fail("Não encontrei o arquivo \(jobPath)") }
-    let job: Job
+    var job: Job
     do { job = try JSONDecoder().decode(Job.self, from: data) } catch { fail("Arquivo de trabalho inválido: \(error)") }
+
+    // Fotos corrigidas à mão depois da última propagação.
+    let recordURL = PropagatedRecord.url(catalog: job.catalog)
+    var record = Store.load(PropagatedRecord.self, from: recordURL) ?? PropagatedRecord()
+    let manual = Set(job.photos.filter { record.isManual($0) }.map { $0.id })
+    let kept = job.options?.keepManualEdits == true ? manual : []
+    job.photos.removeAll { kept.contains($0.id) }
 
     let library = Store.cameraLibrary()
     let settings = Store.engineSettings()
@@ -129,7 +136,7 @@ case "propagate":
     // Medidas: primeiro as do passo Analisar (renderização do Lightroom); na falta, a prévia da câmera.
     let extra = args.indices.filter { args[$0] == "--extra-cache" && $0 + 1 < args.count }.map { args[$0 + 1] }
     let features = FeatureCache.load(catalog: job.catalog, extraDirs: extra)
-    var byLightroom = 0, byCamera = 0
+    var byLightroom = 0, byCamera = 0, anchorsByCamera = 0
     let countLock = NSLock()
     var result = engine.run(job: job) { p in
         if let path = p.path, let e = features.entries[path] {
@@ -138,29 +145,32 @@ case "propagate":
             return (m, e.features)
         }
         let r = try ImageLoader.analyze(p)
-        countLock.lock(); byCamera += 1; countLock.unlock()
+        countLock.lock(); byCamera += 1; if p.isAnchor { anchorsByCamera += 1 }; countLock.unlock()
         return r
     }
     result.stats.measuredByLightroom = byLightroom
     result.stats.measuredByCamera = byCamera
+    result.kept = kept.sorted()
+    if anchorsByCamera > 0 {
+        result.warnings.append("\(anchorsByCamera) âncoras foram editadas antes de Analisar. A comparação delas com as outras fotos é menos precisa: confira a exposição.")
+    }
     if byCamera > 0 {
         result.warnings.append("\(byCamera) fotos não tinham medição do passo Analisar e foram medidas pela prévia da câmera, que é menos precisa. Rode \"Analisar fotos\" logo depois da seleção, antes de editar as âncoras.")
     }
     try? Store.save(engine.asShot, to: AuriPaths.asShotCache)
 
     // Âncoras que vieram de uma propagação anterior e mantêm a curva herdada.
-    let recordURL = PropagatedRecord.url(catalog: job.catalog)
-    var record = Store.load(PropagatedRecord.self, from: recordURL) ?? PropagatedRecord()
     let inherited = record.inheritedCurves(anchors: job.photos.filter { $0.isAnchor })
     if !inherited.isEmpty {
         result.warnings.append("\(inherited.count) âncoras ainda têm a curva que o plugin copiou de outra âncora: " +
             inherited.prefix(8).joined(separator: ", ") + (inherited.count > 8 ? "…" : "") +
             ". Se não foi de propósito, ajuste a curva delas e propague de novo.")
     }
-    let pathById = Dictionary(job.photos.map { ($0.id, $0.path) }, uniquingKeysWith: { a, _ in a })
+    let photoById = Dictionary(job.photos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     for r in result.results {
-        guard let path = pathById[r.id] ?? nil else { continue }
-        record.entries[path] = .init(anchorName: r.anchorName, tone: PropagatedRecord.tone(of: r.settings))
+        guard let p = photoById[r.id], let path = p.path else { continue }
+        record.entries[path] = .init(anchorName: r.anchorName, tone: PropagatedRecord.tone(of: r.settings),
+                                     before: manual.contains(r.id) ? nil : p.settings.map(PropagatedRecord.tone))
     }
     try? Store.save(record, to: recordURL)
 
