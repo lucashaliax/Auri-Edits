@@ -1,12 +1,13 @@
 --[[
-Passos.lua: o passo "Analisar" (medir as fotos e sugerir âncoras), usado pelo menu e pela janela.
+Passos.lua: o passo "Preparar" (medir as fotos, dividir em cenas e escolher as fotos-guia),
+usado pelo menu e pela janela.
 ]]
-local LrProgressScope = import 'LrProgressScope'
 local LrPrefs = import 'LrPrefs'
 local LrTasks = import 'LrTasks'
 local LrDialogs = import 'LrDialogs'
 
 local Comum = require 'Comum'
+local Engine = require 'Engine'
 local Cenas = require 'Cenas'
 local Analise = require 'Analise'
 local plural = Comum.plural
@@ -14,21 +15,23 @@ local plural = Comum.plural
 local Passos = {}
 
 local prefs = LrPrefs.prefsForPlugin()
-if prefs.sensibilidadeCenas == nil then prefs.sensibilidadeCenas = 3 end
+-- Quantas fotos editar à mão: 2 = menos, 3 = normal, 4 = mais (a sensibilidade das cenas no motor).
+prefs.sensibilidadeCenas = math.max(2, math.min(4, prefs.sensibilidadeCenas or 3))
 
 -- Divide em cenas e pede as sugestões ao motor. Devolve (res, porId, n) ou (nil, erro).
-function Passos.cenas(catalog, fotos)
-  local prog = LrProgressScope { title = 'Auri Edits: lendo o projeto' }
+function Passos.cenas(catalog, fotos, ui)
+  local prog = Comum.progresso(ui, 'lendo o projeto')
   local res, porId, n = Cenas.calcular(catalog, fotos, prefs.sensibilidadeCenas, prog)
   prog:done()
   return res, porId, n
 end
 
--- Mede as fotos que faltam, sugere âncoras e monta a coleção "Editar estas".
+-- Mede as fotos que faltam, sugere as fotos-guia e monta a coleção "Editar estas".
 -- soSelecionadas: as cenas e sugestões valem só para essas fotos; na coleção, só as sugestões
--- delas são trocadas (as do resto do projeto ficam). Devolve (texto do resultado, ok).
-function Passos.analisar(catalog, fotos, soSelecionadas)
-  local res, porId = Passos.cenas(catalog, fotos)
+-- delas são trocadas (as do resto do projeto ficam).
+-- Devolve (texto do resultado, ok, aviso): aviso = só o que a pessoa precisa saber mesmo dando certo.
+function Passos.analisar(catalog, fotos, soSelecionadas, ui)
+  local res, porId = Passos.cenas(catalog, fotos, ui)
   if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
 
   local resumo
@@ -36,12 +39,14 @@ function Passos.analisar(catalog, fotos, soSelecionadas)
     local faltam = {}
     for _, id in ipairs(res.unmeasuredIds) do faltam[tostring(id)] = true end
     local erro
-    resumo, erro = Analise.run(catalog, fotos, faltam, false)
+    resumo, erro = Analise.run(catalog, fotos, faltam, ui)
     if not resumo then return erro, false end
-    if resumo.cancelado then return 'Análise cancelada.', false end
-    res, porId = Passos.cenas(catalog, fotos)
+    -- Medida pela metade não vira cena: a divisão errada ficaria valendo como a do usuário.
+    if resumo.interrompida then return Analise.texto(resumo), false end
+    res, porId = Passos.cenas(catalog, fotos, ui)
     if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
   end
+  if ui and ui.cancelado then return 'Cancelado.', false end
 
   -- Projeto ainda sem marcas: a divisão do motor vira a coleção "Início de cena", para o usuário corrigir.
   local textoCenas
@@ -51,32 +56,35 @@ function Passos.analisar(catalog, fotos, soSelecionadas)
     local okI, erroI = Cenas.marcarInicios(catalog, porId, res.scenes)
     if not okI then return 'Não consegui montar a coleção “' .. Comum.COLECAO_INICIOS .. '”: ' .. erroI, false end
     textoCenas = 'A primeira foto de cada cena está na coleção “' .. Comum.COLECAO_INICIOS ..
-      '”. Confira: tire as que sobram, ponha as que faltam e rode Analisar de novo.'
+      '”. Confira: tire as que sobram, ponha as que faltam e prepare de novo.'
   end
 
   local col, qtd = Cenas.montarColecao(catalog, porId, res.suggestedIds, soSelecionadas and fotos or nil)
   if not col then return 'Não consegui atualizar a coleção “' .. Comum.COLECAO_SUGERIDAS .. '”: ' .. tostring(qtd), false end
-  local linhas = {}
+  local linhas, avisos = {}, {}
   if soSelecionadas then
-    linhas[#linhas + 1] = 'Analisadas só as ' .. plural(#fotos, 'foto selecionada', 'fotos selecionadas') .. '.'
+    linhas[#linhas + 1] = 'Preparadas só as ' .. plural(#fotos, 'foto selecionada', 'fotos selecionadas') .. '.'
   end
-  if resumo then linhas[#linhas + 1] = Analise.texto(resumo) end
+  if resumo then
+    linhas[#linhas + 1] = Analise.texto(resumo)
+    if (resumo.falhas or 0) + (resumo.erros or 0) > 0 then avisos[#avisos + 1] = Analise.texto(resumo) end
+  end
   linhas[#linhas + 1] = string.format('%s, separadas por câmera. %s na coleção “%s”.',
     plural(#(res.scenes or {}), 'cena', 'cenas'),
-    plural(qtd or 0, 'foto sugerida', 'fotos sugeridas'), Comum.COLECAO_SUGERIDAS)
+    plural(qtd or 0, 'foto para editar', 'fotos para editar'), Comum.COLECAO_SUGERIDAS)
   if textoCenas then linhas[#linhas + 1] = textoCenas end
   if (res.unmeasured or 0) > 0 then
-    linhas[#linhas + 1] = plural(res.unmeasured, 'foto ficou', 'fotos ficaram') ..
-      ' sem medida (já editadas). Elas entram no Propagar pela prévia da câmera.'
+    avisos[#avisos + 1] = plural(res.unmeasured, 'foto ficou', 'fotos ficaram') ..
+      ' sem medida, porque já estavam editadas. Elas entram no Propagar pela prévia da câmera, que é menos precisa.'
+    linhas[#linhas + 1] = avisos[#avisos]
   end
-  return table.concat(linhas, '\n'), true
+  return table.concat(linhas, '\n'), true, #avisos > 0 and table.concat(avisos, '\n\n') or nil
 end
 
--- Itens de menu "Analisar" e "Analisar selecionadas".
+-- Itens de menu "Preparar fotos" e "Preparar selecionadas".
 function Passos.menuAnalisar(soSelecionadas)
-  local Engine = require 'Engine'
   LrTasks.startAsyncTask(function()
-    local ok, err = LrTasks.pcall(function()
+    Comum.exclusivo(function()
       if not Engine.path() then
         LrDialogs.message('O motor do Auri Edits não foi encontrado.', Comum.motorAusente(), 'critical')
         return
@@ -86,7 +94,7 @@ function Passos.menuAnalisar(soSelecionadas)
       if soSelecionadas then
         fotos = Comum.fotosSelecionadas(catalog)
         if #fotos == 0 then
-          LrDialogs.message('Nenhuma foto selecionada', 'Selecione na Biblioteca as fotos que quer analisar e tente de novo.', 'info')
+          LrDialogs.message('Nenhuma foto selecionada', 'Selecione na Biblioteca as fotos que quer preparar e tente de novo.', 'info')
           return
         end
       else
@@ -98,13 +106,12 @@ function Passos.menuAnalisar(soSelecionadas)
       end
       local texto, okA = Passos.analisar(catalog, fotos, soSelecionadas)
       if okA then
-        LrDialogs.message('Auri Edits: análise pronta', texto ..
-          '\n\nAgora edite as fotos sugeridas, marque com rótulo azul e use Propagar.', 'info')
+        LrDialogs.message('Auri Edits: fotos preparadas', texto ..
+          '\n\nAgora edite as fotos da coleção, marque com rótulo azul e use Propagar.', 'info')
       else
         LrDialogs.message('Auri Edits', texto, 'warning')
       end
     end)
-    if not ok then LrDialogs.message('Auri Edits: algo deu errado', tostring(err), 'critical') end
   end)
 end
 

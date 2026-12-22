@@ -66,7 +66,7 @@ function Config.nomeCurto(modelo)
   return (tostring(modelo or '?'):gsub('^Canon ', ''))
 end
 
--- Modelos usados no casamento que não estão na biblioteca.
+-- Modelos usados no projeto que não estão na biblioteca.
 function Config.foraDaBiblioteca(cfg, modelos)
   local tem = {}
   for _, c in ipairs(((cfg or {}).library or {}).cameras or {}) do tem[c.model] = true end

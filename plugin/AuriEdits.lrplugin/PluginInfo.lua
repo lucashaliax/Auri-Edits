@@ -39,7 +39,7 @@ return {
           },
         },
         f:static_text {
-          title = 'Uso: Biblioteca > Extras de plug-in > Auri Edits… · 1. Analisar logo depois da seleção · 2. Editar as âncoras sugeridas e marcar de azul · 3. Propagar.',
+          title = 'Uso: Biblioteca > Extras de plug-in > Auri Edits… · 1. Preparar logo depois da seleção · 2. Editar as fotos separadas e marcar de azul · 3. Propagar · 4. Conferir.',
           width_in_chars = 70, height_in_lines = 2,
         },
       },

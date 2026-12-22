@@ -45,6 +45,27 @@ final class AuriCoreTests: XCTestCase {
         XCTAssertFalse(t.calibrated)
     }
 
+    // Escolhas da janela (brilho e quantas conferir): mudam só o resultado, nunca a âncora escolhida.
+    func testWindowChoicesDoNotChangeAnchor() {
+        func f(_ rb: Double, _ l: Double) -> Features { Features(logmean: l, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }
+        let near = JobPhoto(id: "perto", isAnchor: true, settings: [:], meta: PhotoMeta(model: "Canon EOS R", time: 0), features: f(0.6, -2))
+        let like = JobPhoto(id: "parecida", isAnchor: true, settings: [:], meta: PhotoMeta(model: "Canon EOS R", time: 120), features: f(0.2, -2))
+        let t = JobPhoto(id: "t", isAnchor: false, meta: PhotoMeta(model: "Canon EOS R", time: 10), features: f(0.2, -3))
+        func run(_ strength: Double?, _ review: Double?) -> PhotoResult {
+            var o = JobOptions(); o.exposureStrength = strength; o.reviewBelow = review
+            return Propagator(settings: EngineSettings(), library: .defaults)
+                .run(job: Job(options: o, photos: [near, like, t])) { _ in throw ImageLoaderError.unsupported("") }.results[0]
+        }
+        let base = run(nil, nil), low = run(0.5, 0.1), one = run(1, 2)
+        XCTAssertEqual(base.anchorId, "perto")   // a mais próxima no tempo, dentro da margem
+        XCTAssertEqual(low.anchorId, base.anchorId)
+        XCTAssertEqual(base.confidence, .alta)
+        XCTAssertEqual(low.confidence, .media)
+        XCTAssertEqual(low.exposureDelta, base.exposureDelta / 2, accuracy: 0.002)
+        XCTAssertEqual(one.settings, base.settings)
+        XCTAssertEqual(one.confidence, base.confidence)
+    }
+
     // EOSR1457/EOSR2388: foto entre duas vizinhas que usam a mesma âncora segue essa âncora.
     func testNeighborsPullOutlierToTheirAnchor() {
         func f(_ rb: Double) -> Features { Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }

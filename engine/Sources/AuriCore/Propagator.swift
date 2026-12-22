@@ -56,8 +56,8 @@ public final class Propagator {
             + s.brightnessWeight * dl + (flash ? s.flashPenalty : 0)
     }
 
-    func confidence(_ score: Double) -> Confidence {
-        score < settings.highConfidenceBelow ? .alta : (score < settings.mediumConfidenceBelow ? .media : .baixa)
+    func confidence(_ score: Double, _ s: EngineSettings) -> Confidence {
+        score < s.highConfidenceBelow ? .alta : (score < s.mediumConfidenceBelow ? .media : .baixa)
     }
 
     // MARK: - Execução
@@ -68,6 +68,9 @@ public final class Propagator {
         var s = settings
         if let v = job.options?.adjustExposure { s.adjustExposure = v }
         if let v = job.options?.applyCameraCalibration { s.applyCameraCalibration = v }
+        // `s` só vale para o resultado de cada foto; a escolha da âncora continua com `settings`.
+        if let v = job.options?.exposureStrength { s.exposureBase *= v; s.exposureSameScene *= v }
+        if let v = job.options?.reviewBelow { s.highConfidenceBelow = v }
 
         // 1. Mede todas as fotos (em paralelo).
         let photos = job.photos
@@ -328,7 +331,7 @@ public final class Propagator {
         }
 
         return PhotoResult(id: t.photo.id, name: t.photo.displayName, anchorId: a.photo.id, anchorName: a.photo.displayName,
-                           confidence: sameScene == false && confidence(score) == .alta ? .media : confidence(score), score: round2(score), exposureDelta: round2(dE * 1000) / 1000,
+                           confidence: sameScene == false && confidence(score, s) == .alta ? .media : confidence(score, s), score: round2(score), exposureDelta: round2(dE * 1000) / 1000,
                            calibrated: calibrated, otherCamera: otherCamera, otherScene: sameScene == false, settings: out)
     }
 }

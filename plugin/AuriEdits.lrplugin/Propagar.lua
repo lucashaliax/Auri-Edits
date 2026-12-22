@@ -1,16 +1,14 @@
 --[[
-Propagar.lua (menu): aplica as edições das âncoras azuis nas fotos do projeto.
+Propagar.lua (menu): aplica as edições das fotos-guia azuis nas fotos selecionadas.
 ]]
 local LrTasks = import 'LrTasks'
-local LrDialogs = import 'LrDialogs'
 local Comum = require 'Comum'
 local Propagacao = require 'Propagacao'
 
 LrTasks.startAsyncTask(function()
-  local ok, err = LrTasks.pcall(function()
+  Comum.exclusivo(function()
     local catalog = Comum.catalogo()
-    -- Só as selecionadas recebem edição, mas todas as âncoras do projeto contam.
+    -- Só as selecionadas recebem edição, mas todas as fotos-guia do projeto contam.
     Propagacao.run(catalog, Comum.comAncorasDoProjeto(catalog, catalog:getTargetPhotos()))
   end)
-  if not ok then LrDialogs.message('Auri Edits: algo deu errado', tostring(err), 'critical') end
 end)

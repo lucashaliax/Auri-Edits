@@ -74,6 +74,11 @@ public struct JobOptions: Codable {
     public var keepManualEdits: Bool?
     /// Sensibilidade da divisão em cenas, 1 (menos cenas) a 5 (mais cenas).
     public var sceneSensitivity: Int?
+    /// Força da compensação de brilho desta rodada (1 = a dos ajustes do motor).
+    public var exposureStrength: Double?
+    /// Nota abaixo da qual a foto não vai para a revisão. Não muda a escolha da âncora
+    /// (essa usa highConfidenceBelow). nil = highConfidenceBelow.
+    public var reviewBelow: Double?
     public init(adjustExposure: Bool? = nil, applyCameraCalibration: Bool? = nil) {
         self.adjustExposure = adjustExposure; self.applyCameraCalibration = applyCameraCalibration
     }
@@ -178,5 +183,5 @@ public struct JobResult: Codable {
 }
 
 public enum AuriEngine {
-    public static let version = "0.7.0"
+    public static let version = "1.0.0"
 }

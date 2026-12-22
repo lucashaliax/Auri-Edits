@@ -6,8 +6,6 @@ que a prévia gravada pela câmera). Fotos já editadas (azuis ou com balanço d
 alterado) são puladas, porque a renderização delas já teria a edição.
 ]]
 local LrTasks = import 'LrTasks'
-local LrDialogs = import 'LrDialogs'
-local LrProgressScope = import 'LrProgressScope'
 local LrPathUtils = import 'LrPathUtils'
 local LrFileUtils = import 'LrFileUtils'
 local LrExportSession = import 'LrExportSession'
@@ -19,8 +17,8 @@ local plural = Comum.plural
 local Analise = {}
 
 -- fotos: lista de LrPhoto. soEstes: conjunto de ids (localIdentifier em texto) a medir, ou nil para todas.
--- perguntar: mostra a confirmação antes. Devolve um resumo, ou nil e uma mensagem.
-function Analise.run(catalog, fotos, soEstes, perguntar)
+-- ui: andamento da janela (opcional, ver Comum.progresso). Devolve um resumo, ou nil e uma mensagem.
+function Analise.run(catalog, fotos, soEstes, ui)
   if not Engine.path() then return nil, 'O motor do Auri Edits não foi encontrado. ' .. Comum.motorAusente() end
 
   local raw = catalog:batchGetRawMetadata(fotos, { 'path', 'colorNameForLabel', 'isVirtualCopy', 'fileFormat', 'dateTimeOriginal' })
@@ -51,25 +49,12 @@ function Analise.run(catalog, fotos, soEstes, perguntar)
   local resumo = { medidas = 0, puladasAzuis = azuis, puladasEditadas = editadas, falhas = 0 }
   if #candidatas == 0 then return resumo end
 
-  if perguntar then
-    local pulo = {}
-    if azuis > 0 then pulo[#pulo + 1] = plural(azuis, 'âncora azul', 'âncoras azuis') end
-    if editadas > 0 then pulo[#pulo + 1] = plural(editadas, 'foto já editada', 'fotos já editadas') end
-    local detalhe = 'O Lightroom vai gerar uma prévia pequena de cada foto para o motor medir cor e luz. ' ..
-      'Nada é alterado no catálogo. Leva alguns minutos.'
-    if #pulo > 0 then
-      detalhe = detalhe .. '\n\nSerão puladas: ' .. table.concat(pulo, ' e ') ..
-        '. Elas serão medidas pela prévia da câmera, que é menos precisa.'
-    end
-    local resp = LrDialogs.confirm('Analisar ' .. plural(#candidatas, 'foto', 'fotos') .. '?', detalhe, 'Analisar', 'Cancelar')
-    if resp ~= 'ok' then resumo.cancelado = true; return resumo end
-  end
-
   local pasta = Comum.pastaTemporaria('auri-edits-analise')
   local renders = LrPathUtils.child(pasta, 'renders')
   LrFileUtils.createAllDirectories(renders)
 
-  local progresso = LrProgressScope { title = 'Auri Edits: gerando prévias de ' .. plural(#candidatas, 'foto', 'fotos') }
+  local titulo = 'gerando prévias de ' .. plural(#candidatas, 'foto', 'fotos')
+  local progresso, feitas = Comum.progresso(ui, titulo), 0
   local sessao = LrExportSession {
     photosToExport = candidatas,
     exportSettings = {
@@ -102,6 +87,8 @@ function Analise.run(catalog, fotos, soEstes, perguntar)
   for _, rendition in sessao:renditions { progressScope = progresso, renderProgressPortion = 1, stopIfCanceled = true } do
     local ok, caminho = rendition:waitForRender()
     local i = info[rendition.photo]
+    feitas = feitas + 1
+    if ui then ui.passo(titulo, feitas, #candidatas) end
     if ok and i then
       job.photos[#job.photos + 1] = { id = i.id, path = i.path, renderPath = caminho, isAnchor = false,
         captureTime = i.captureTime, cameraModel = i.cameraModel, cameraSerial = i.cameraSerial }
@@ -114,9 +101,10 @@ function Analise.run(catalog, fotos, soEstes, perguntar)
   progresso:done()
   resumo.primeiraFalha = primeiraFalha
 
+  if #job.photos == 0 and resumo.interrompida then return resumo end
   if #job.photos == 0 then return nil, 'Não consegui gerar as prévias. ' .. tostring(primeiraFalha) end
 
-  progresso = LrProgressScope { title = 'Auri Edits: medindo ' .. plural(#job.photos, 'foto', 'fotos') }
+  progresso = Comum.progresso(ui, 'medindo ' .. plural(#job.photos, 'foto', 'fotos'))
   progresso:setIndeterminate()
   local res, erro = Comum.rodarMotor('analyze', job, pasta)
   progresso:done()
@@ -132,7 +120,7 @@ end
 
 function Analise.texto(r)
   local linhas = { plural(r.medidas or 0, 'foto medida', 'fotos medidas') .. '.' }
-  if r.interrompida then linhas[#linhas + 1] = 'Análise interrompida: rode de novo para medir o resto.' end
+  if r.interrompida then linhas[#linhas + 1] = 'Interrompido. O que já foi medido fica guardado: prepare de novo para medir o resto.' end
   if (r.falhas or 0) > 0 then linhas[#linhas + 1] = plural(r.falhas, 'prévia falhou', 'prévias falharam') .. ': ' .. tostring(r.primeiraFalha) end
   if (r.erros or 0) > 0 then linhas[#linhas + 1] = plural(r.erros, 'foto não pôde', 'fotos não puderam') .. ' ser medida(s): ' .. r.primeiroErro end
   return table.concat(linhas, '\n')

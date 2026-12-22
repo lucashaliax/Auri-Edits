@@ -152,17 +152,17 @@ case "propagate":
     result.stats.measuredByCamera = byCamera
     result.kept = kept.sorted()
     if anchorsByCamera > 0 {
-        result.warnings.append("\(anchorsByCamera) âncoras foram editadas antes de Analisar. A comparação delas com as outras fotos é menos precisa: confira a exposição.")
+        result.warnings.append("\(anchorsByCamera) fotos-guia foram editadas antes de Preparar. A comparação delas com as outras fotos é menos precisa: confira a exposição.")
     }
     if byCamera > 0 {
-        result.warnings.append("\(byCamera) fotos não tinham medição do passo Analisar e foram medidas pela prévia da câmera, que é menos precisa. Rode \"Analisar fotos\" logo depois da seleção, antes de editar as âncoras.")
+        result.warnings.append("\(byCamera) fotos não tinham medição do passo Preparar e foram medidas pela prévia da câmera, que é menos precisa. Use Preparar logo depois da seleção, antes de editar.")
     }
     try? Store.save(engine.asShot, to: AuriPaths.asShotCache)
 
     // Âncoras que vieram de uma propagação anterior e mantêm a curva herdada.
     let inherited = record.inheritedCurves(anchors: job.photos.filter { $0.isAnchor })
     if !inherited.isEmpty {
-        result.warnings.append("\(inherited.count) âncoras ainda têm a curva que o plugin copiou de outra âncora: " +
+        result.warnings.append("\(inherited.count) fotos-guia ainda têm a curva que o plugin copiou de outra: " +
             inherited.prefix(8).joined(separator: ", ") + (inherited.count > 8 ? "…" : "") +
             ". Se não foi de propósito, ajuste a curva delas e propague de novo.")
     }

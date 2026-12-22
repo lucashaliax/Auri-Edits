@@ -9,17 +9,17 @@ return {
   -- Biblioteca > Extras de plug-in
   LrLibraryMenuItems = {
     { title = 'Auri Edits…', file = 'Painel.lua' },
-    { title = 'Analisar', file = 'Analisar.lua' },
-    { title = 'Analisar selecionadas', file = 'AnalisarSelecionadas.lua' },
+    { title = 'Preparar fotos', file = 'Analisar.lua' },
+    { title = 'Preparar selecionadas', file = 'AnalisarSelecionadas.lua' },
     { title = 'Propagar…', file = 'Propagar.lua' },
   },
   -- Arquivo > Extras de plug-in
   LrExportMenuItems = {
     { title = 'Auri Edits…', file = 'Painel.lua' },
-    { title = 'Analisar', file = 'Analisar.lua' },
-    { title = 'Analisar selecionadas', file = 'AnalisarSelecionadas.lua' },
+    { title = 'Preparar fotos', file = 'Analisar.lua' },
+    { title = 'Preparar selecionadas', file = 'AnalisarSelecionadas.lua' },
     { title = 'Propagar…', file = 'Propagar.lua' },
   },
 
-  VERSION = { major = 0, minor = 7, revision = 0 },
+  VERSION = { major = 1, minor = 0, revision = 0 },
 }

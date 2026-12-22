@@ -1,7 +1,7 @@
-# Auri Edits (v0.7.0)
+# Auri Edits (v1.0.0)
 
-Plugin do Lightroom Classic. Tudo fica dentro do Lightroom: analisar, sugerir âncoras,
-propagar, câmeras, ajustes do motor e histórico. O motor (`auri-engine`) vai dentro do
+Plugin do Lightroom Classic. Tudo fica dentro do Lightroom: preparar, editar,
+propagar, conferir, câmeras e histórico. O motor (`auri-engine`) vai dentro do
 plugin, na pasta `bin`.
 
 ## 1. Compilar
@@ -24,59 +24,59 @@ O plugin fica em `Lightroom Plugins/Auri Edits/`, igual ao Snapshotter:
 
 Para atualizar: feche o Lightroom (Cmd+Q), substitua só `Auri Edits/AuriEdits.lrplugin`
 pelo de `Compilado` e abra o Lightroom. Em Arquivo > Gerenciador de plug-ins > Auri Edits,
-a linha "Motor" deve mostrar 0.7.0.
+a linha "Motor" deve mostrar 1.0.0.
 
 ## 3. Menu (Biblioteca > Extras de plug-in, ou Arquivo > Extras de plug-in)
 
-- **Auri Edits…**: a janela com as abas abaixo.
-- **Analisar**: mede as fotos do projeto e sugere as âncoras (igual ao passo 1).
-- **Analisar selecionadas**: o mesmo, só com as fotos selecionadas. Na coleção "Editar estas",
-  só as sugestões dessas fotos são trocadas; as do resto do projeto ficam.
-- **Propagar…**: aplica as edições nas fotos selecionadas. Valem todas as âncoras azuis do
-  projeto, mesmo as que não estão selecionadas.
+- **Auri Edits…**: a janela (ver 4). Para abrir pelo teclado: Ajustes do Sistema > Teclado > Atalhos
+  de Teclado > Atalhos de Apps > + > Adobe Lightroom Classic. No título do menu, digite três espaços
+  e `Auri Edits…` (com o caractere …, Option + ;) e escolha o atalho, por exemplo ⌃⌥A.
+- **Preparar fotos**, **Preparar selecionadas** e **Propagar…**: os mesmos passos, sem abrir a janela.
+  O Propagar… do menu edita só as fotos selecionadas, com as fotos-guia do projeto inteiro.
 
+Foto-guia (nos arquivos do motor, "âncora") = foto editada à mão e marcada com o rótulo azul.
 As fotos rejeitadas (bandeira preta) ficam de fora de tudo. O plugin não mexe em rótulos de
-cor: as fotos para revisar entram e saem sozinhas da coleção "Auri Edits · Revisar" a cada
-propagação. A janela do Propagar pergunta se mantém as fotos que você corrigiu à mão.
+cor: as fotos para conferir entram e saem sozinhas da coleção "Auri Edits · Revisar" a cada
+propagação.
 
 ### Cenas
 
-Cena = mesmo lugar e mesma luz, em sequência. Cada foto só usa âncoras da própria cena.
+Cena = mesmo lugar e mesma luz, em sequência. Cada foto só usa fotos-guia da própria cena.
 
-- O primeiro **Analisar** do projeto põe a primeira foto de cada cena na coleção "Início de cena".
-- Corrija a coleção: tire as que sobram, ponha as que faltam e rode Analisar de novo (é rápido,
+- O primeiro **Preparar** do projeto põe a primeira foto de cada cena na coleção "Início de cena".
+- Corrija a coleção: tire as que sobram, ponha as que faltam e prepare de novo (é rápido,
   não mede outra vez). Se o projeto já tem fotos nela, o plugin não muda a coleção.
-- Para o plugin dividir do zero, tire as fotos do projeto dessa coleção e rode Analisar.
+- Para o plugin dividir do zero, tire as fotos do projeto dessa coleção e prepare.
 - Com duas câmeras, marque a primeira foto da cena em cada uma. Câmera sem nenhuma marca segue
   o horário das marcas das outras.
-- Cena sem âncora: o Propagar avisa antes, usa a âncora mais parecida de outra cena e manda as
+- Cena sem foto-guia: o Propagar avisa antes, usa a foto-guia mais parecida de outra cena e manda as
   fotos para "Revisar".
 
 ## 4. A janela
 
-- **Projeto**: 1. Analisar · 2. Editar as âncoras (rótulo azul) · 3. Propagar.
-- **Câmeras**: painel Calibração de cada câmera (R8 e 6D em relação à EOS R). Vale para
-  todas as fotos da câmera, inclusive as âncoras. Cada mudança guarda a versão anterior
-  ("Voltar à versão anterior").
-- **Ajustes**: pesos da escolha da âncora, limites de confiança, exposição e balanço de
-  branco, com os padrões do projeto teste e "Voltar aos padrões".
-- **Histórico**: as últimas propagações.
-- **Cache**: mostra onde está a pasta Calibração e quanto o cache ocupa, com um botão
-  "Limpar cache…" (vai para o Lixo; a calibração fica).
+Fica aberta ao lado do Lightroom. O projeto é a pasta da foto selecionada; ao selecionar uma foto
+de outra pasta, a janela troca de projeto.
 
-"Salvar e fechar" grava o que mudou em Câmeras e Ajustes; "Cancelar" descarta.
+1. **Preparar**: antes de editar. Mede a luz das fotos, separa as cenas e escolhe quais você edita.
+2. **Editar**: abre a coleção das escolhidas na Revelação e conta as marcadas de azul (tecla 9).
+3. **Propagar**: cada foto recebe a edição da foto-guia mais parecida. "Não mexer nas que corrigi à
+   mão" volta marcado a cada rodada.
+4. **Conferir**: abre a coleção das fotos que merecem uma olhada.
+
+**Preferências** (ícone no alto): brilho, quantas fotos separar para conferir, trazer a janela para a
+frente ao terminar, cores das câmeras, histórico e limpar cache. "Normal" é o comportamento padrão.
 
 ## 5. Como a propagação decide
 
-- Cada foto copia a âncora mais parecida da mesma cena, de qualquer câmera (a da mesma câmera tem uma
+- Cada foto copia a foto-guia mais parecida da mesma cena, de qualquer câmera (a da mesma câmera tem uma
   pequena preferência).
-- Mesma câmera e mesma cena: balanço de branco igual ao da âncora.
-- Outra câmera: a correção de balanço de branco da âncora vai relativa ao As Shot de cada
+- Mesma câmera e mesma cena: balanço de branco igual ao da foto-guia.
+- Outra câmera: a correção de balanço de branco da foto-guia vai relativa ao As Shot de cada
   câmera (R8 no As Shot ≈ R no As Shot).
 - Painel Calibração da câmera em todas as fotos dela. Temperatura e tint nunca são
   "calibrados".
-- A sugestão de âncoras divide as cenas por câmera: cada câmera ganha âncoras próprias.
+- A sugestão de fotos-guia divide as cenas por câmera: cada câmera ganha fotos-guia próprias.
 
-Calibração e ajustes: `Lightroom Plugins/Auri Edits/Calibração` (cameras.json, settings.json).
+Calibração e ajustes do motor: `Lightroom Plugins/Auri Edits/Calibração` (cameras.json, settings.json).
 Cache: `~/Library/Application Support/Auri Edits` (medidas/, propagadas/, as-shot.json,
 history/) e os registros ao lado do catálogo.

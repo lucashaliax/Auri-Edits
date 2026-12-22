@@ -8,8 +8,10 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 
 - `engine/`: pacote Swift `AuriCore` + CLI `auri-engine`. O plugin chama o motor com arquivos JSON
   (`--job` / `--out`). Comandos: `features`, `scenes`, `propagate`, `config`, `library`, ...
-- `plugin/AuriEdits.lrplugin/`: o plugin. Menu: **Auri Edits…** (janela com abas Projeto, Câmeras,
-  Ajustes, Histórico, Cache), **Analisar**, **Analisar selecionadas**, **Propagar…**.
+- `plugin/AuriEdits.lrplugin/`: o plugin. Menu: **Auri Edits…** (janela flutuante com os passos Preparar,
+  Editar, Propagar, Conferir e as Preferências), **Preparar fotos**, **Preparar selecionadas**, **Propagar…**.
+  `Painel.lua` = telas; `Janela.lua` = peças do desenho (ler as regras no topo); `Extras.lua` = caixas de câmeras,
+  histórico e cache; `img/` é gerada por `swift plugin/desenhos.swift plugin/AuriEdits.lrplugin/img`.
 - `Compilar Auri Edits.command`: compila o motor e monta `Compilado/AuriEdits.lrplugin`.
 - `testes/` (fora do Git, só neste Mac): projeto teste, bases de regressão, XMPs das âncoras,
   exemplos de calibração e o contexto antigo (`CONTEXTO-AURI-EDITS.md`, v0.4.0).
@@ -17,8 +19,9 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 ## Compilar e testar
 
 - Xcode instalado. Sempre usar `--scratch-path "$HOME/Library/Caches/Auri Edits Build/<engine|engine-debug>"`
-  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (27 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
-- Não há Lua no Mac: conferir os .lua por balanço de blocos e sintaxe com cuidado.
+  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (28 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
+- Lua: `testes/simulador/rodar.sh` roda a janela inteira num Lightroom de mentira (com a Lua do próprio
+  Lightroom e o motor de verdade, em pastas isoladas) e gera o desenho das telas em HTML. Rodar a cada mudança nos .lua.
 - O usuário instala e testa no Lightroom. **Não operar o Lightroom.**
 
 ## Instalação (no Mac do usuário)
@@ -36,7 +39,8 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 - **Não revelar o RAW pelo macOS (Core Image / Preview) para medir.** Medir sempre pela renderização do
   próprio Lightroom (Analisar, antes de editar). Foto já editada ou azul não é medida de novo.
 - Âncora = rótulo azul. O plugin só grava nas âncoras as chaves do painel Calibração.
-- Antes de mandar versão nova, conferir contra o resultado aprovado (bases em `testes/regressao`).
+- Antes de mandar versão nova, conferir contra o resultado aprovado
+  (`python3 reg.py` em `testes/simulador`: motor aprovado × motor novo, tem que dar 0 diferentes).
 - Textos para o usuário: "projeto", nunca "casamento". Interface com cara de produto acabado,
   janela de largura fixa (texto quebrado é medido por `linhasPara`).
 - Commit e push só quando o usuário pedir. Não colocar dados de clientes no repositório.
@@ -73,4 +77,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
   Com marcas, só concorrem âncoras da mesma cena e o balanço de branco é copiado pela cena, não pelos 10 min.
   Cena sem âncora usa outra cena, com confiança no máximo média. Sem marcas, vale a regra antiga.
 - Divisão automática: `Propagator.segment`. Gabarito e protótipos em `testes/cenas-gabarito/`.
+- Interface (22/12/2026): nos textos, "foto-guia" (nunca "âncora") e "Preparar" (nunca "Analisar"); 3º passo = Propagar.
+  Janela com o estilo do Select, sem aplicativo separado e sem clique por foto. "Normal" nas escolhas = não manda
+  nada ao motor. As escolhas ficam nas prefs do plugin, não no settings.json. Volta: tag `antes-da-interface` (v0.7.0).
 - Ponto de volta: tag `antes-das-cenas` (v0.6.13) e `testes/marco-antes-das-cenas/`.

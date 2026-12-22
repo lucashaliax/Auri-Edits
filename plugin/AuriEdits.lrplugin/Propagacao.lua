@@ -1,28 +1,30 @@
 --[[
-Propagacao.lua: aplica em cada foto a edição da âncora (rótulo azul) mais parecida.
+Propagacao.lua: aplica em cada foto a edição da foto-guia (âncora, rótulo azul) mais parecida.
 
-1. Junta as fotos do projeto e as âncoras azuis entre elas.
-2. Grava um arquivo de trabalho e chama o motor, que decide os ajustes.
-3. Aplica os ajustes e atualiza a coleção de revisão. Não mexe em rótulos de cor.
+1. ler: junta as fotos do projeto e as fotos-guia azuis entre elas.
+2. aplicar: grava um arquivo de trabalho, chama o motor (que decide os ajustes), aplica os ajustes e
+   atualiza a coleção de revisão. Não mexe em rótulos de cor.
+A janela chama as duas partes; o menu usa Propagacao.run, que pergunta antes e mostra o resumo.
 ]]
 
 local LrTasks = import 'LrTasks'
 local LrDialogs = import 'LrDialogs'
-local LrProgressScope = import 'LrProgressScope'
-local LrFunctionContext = import 'LrFunctionContext'
-local LrBinding = import 'LrBinding'
-local LrView = import 'LrView'
 local LrPrefs = import 'LrPrefs'
 
 local Engine = require 'Engine'
 local Comum = require 'Comum'
 local Cenas = require 'Cenas'
 
-local TITULO = 'Auri Edits'
 local COLECAO_REVISAO = Comum.COLECAO_REVISAO
+
+-- Escolhas da janela (Preferências). brilho: 1 = não, 2 = suave, 3 = normal, 4 = forte.
+-- revisar: 1 = menos, 2 = normal, 3 = mais. O normal não manda nada: valem os ajustes do motor.
 local prefs = LrPrefs.prefsForPlugin()
-if prefs.ajustarExposicao == nil then prefs.ajustarExposicao = true end
+if prefs.brilho == nil then prefs.brilho = prefs.ajustarExposicao == false and 1 or 3 end
+if prefs.revisar == nil then prefs.revisar = 2 end
 if prefs.calibrarCameras == nil then prefs.calibrarCameras = true end
+local FORCA_DO_BRILHO = { [2] = 0.5, [4] = 1.35 }
+local REVISAR_ACIMA_DE = { [1] = 3, [3] = 1.5 }
 
 -- Ajustes que versões antigas do Lightroom podem recusar; tirados se der erro.
 local opcionais = { 'Glow', 'GlowDirection', 'GlowDirectionalSoftness', 'GlowRange',
@@ -30,152 +32,55 @@ local opcionais = { 'Glow', 'GlowDirection', 'GlowDirectionalSoftness', 'GlowRan
 
 local plural = Comum.plural
 
--- Janela de confirmação -------------------------------------------------------
-
-local function confirmar(resumo)
-  return LrFunctionContext.callWithContext('auriConfirmar', function(context)
-    local f = LrView.osFactory()
-    local p = LrBinding.makePropertyTable(context)
-    p.ajustarExposicao = prefs.ajustarExposicao
-    p.calibrarCameras = prefs.calibrarCameras
-    p.manterCorrigidas = true -- sempre começa marcado, para não apagar correções sem querer
-
-    local linhasCamera = {}
-    for _, c in ipairs(resumo.cameras) do
-      linhasCamera[#linhasCamera + 1] = f:row {
-        f:static_text { title = c.modelo, width_in_chars = 18 },
-        f:static_text { title = plural(c.fotos, 'foto', 'fotos'), width_in_chars = 10 },
-        f:static_text { title = plural(c.ancoras, 'âncora', 'âncoras'),
-          text_color = (c.ancoras == 0) and import 'LrColor'(0.75, 0.2, 0.1) or nil },
-      }
-    end
-
-    local contents = f:column {
-      bind_to_object = p,
-      spacing = f:control_spacing(),
-      fill_horizontal = 1,
-      f:static_text {
-        title = 'Propagar edições',
-        font = '<system/bold>',
-      },
-      f:static_text {
-        title = string.format('%s recebem a edição da âncora mais parecida. As %s azuis não são alteradas.',
-          plural(resumo.alvos, 'foto', 'fotos'), plural(resumo.ancoras, 'âncora', 'âncoras')),
-        width_in_chars = 52, height_in_lines = 2,
-      },
-      f:static_text {
-        title = resumo.cenas, text_color = resumo.cenasAlerta and import 'LrColor'(0.75, 0.2, 0.1) or nil,
-        width_in_chars = 52, height_in_lines = 3,
-      },
-      f:group_box {
-        title = 'Câmeras',
-        fill_horizontal = 1,
-        f:column(linhasCamera),
-      },
-      f:group_box {
-        title = 'Opções',
-        fill_horizontal = 1,
-        f:checkbox { title = 'Compensar a exposição foto a foto (desmarcado: igual à da âncora)', value = LrView.bind 'ajustarExposicao' },
-        f:checkbox { title = 'Igualar as câmeras (painel Calibração em todas as fotos e balanço de branco entre câmeras)', value = LrView.bind 'calibrarCameras' },
-        f:checkbox { title = 'Manter as fotos que corrigi à mão depois da última propagação (desmarcado: refazer)',
-          value = LrView.bind 'manterCorrigidas' },
-      },
-      f:static_text {
-        title = 'As fotos que merecem revisão vão para a coleção “' .. COLECAO_REVISAO .. '”. Dá para desfazer pelo Histórico de cada foto.',
-        size = 'small',
-        text_color = import 'LrColor'(0.45, 0.45, 0.45),
-      },
-    }
-
-    local r = LrDialogs.presentModalDialog {
-      title = TITULO,
-      contents = contents,
-      actionVerb = 'Propagar',
-      cancelVerb = 'Cancelar',
-    }
-    if r ~= 'ok' then return nil end
-    prefs.ajustarExposicao = p.ajustarExposicao
-    prefs.calibrarCameras = p.calibrarCameras
-    return { ajustarExposicao = p.ajustarExposicao, calibrarCameras = p.calibrarCameras, manterCorrigidas = p.manterCorrigidas }
-  end)
-end
-
--- Execução --------------------------------------------------------------------
-
 local Propagacao = {}
 
--- fotos: lista de LrPhoto (as fotos do casamento). Mostra a confirmação, aplica e mostra o resumo.
-function Propagacao.run(catalog, fotos)
-  if #fotos == 0 then
-    LrDialogs.message('Nenhuma foto selecionada', 'Selecione as fotos do projeto na Biblioteca e tente de novo.', 'info')
-    return
-  end
-  if not Engine.path() then
-    LrDialogs.message('O motor do Auri Edits não foi encontrado.', Comum.motorAusente(), 'critical')
-    return
-  end
-
-  -- 1. Junta os dados das fotos.
-  local progresso = LrProgressScope { title = 'Auri Edits: lendo o catálogo' }
+-- Junta os dados das fotos. Devolve { job, porId, ancoras, alvos } ou (nil, título, detalhe).
+function Propagacao.ler(catalog, fotos, ui)
+  if not Engine.path() then return nil, 'O motor do Auri Edits não foi encontrado.', Comum.motorAusente() end
+  if #fotos == 0 then return nil, 'Nenhuma foto selecionada', 'Selecione as fotos na Biblioteca e tente de novo.' end
+  local progresso = Comum.progresso(ui, 'lendo o catálogo')
   local lista, porId, n = Comum.coletar(catalog, fotos, { ajustes = true, balanco = true }, progresso)
   progresso:done()
-  local job = { version = 1, catalog = catalog:getPath(), photos = lista, options = {}, sceneStarts = Cenas.inicios(catalog) }
-  local ancoras, alvos = n.ancoras, n.alvos
-  local cameras, ordemCam = {}, {}
-  for _, item in ipairs(lista) do
-    local modelo = item.cameraModel or 'Desconhecida'
-    if not cameras[modelo] then cameras[modelo] = { modelo = modelo, fotos = 0, ancoras = 0 }; ordemCam[#ordemCam + 1] = modelo end
-    cameras[modelo].fotos = cameras[modelo].fotos + 1
-    if item.isAnchor then cameras[modelo].ancoras = cameras[modelo].ancoras + 1 end
+  if n.ancoras == 0 then
+    return nil, 'Nenhuma foto-guia no projeto', 'Edite algumas fotos de cada cena e marque com o rótulo azul (tecla 9). Depois propague.'
   end
+  if n.alvos == 0 then
+    return nil, 'Só há fotos-guia na seleção', 'Todas as fotos selecionadas têm rótulo azul. Selecione também as que devem receber a edição.'
+  end
+  return { porId = porId, ancoras = n.ancoras, alvos = n.alvos,
+    job = { version = 1, catalog = catalog:getPath(), photos = lista, sceneStarts = Cenas.inicios(catalog) } }
+end
 
-  if ancoras == 0 then
-    LrDialogs.message('Nenhuma âncora encontrada no projeto.',
-      'Edite algumas fotos de cada momento e marque-as com o rótulo azul. Depois rode de novo.', 'info')
-    return
+-- Como estão as cenas para propagar. Devolve (texto, res do motor) ou (nil, erro).
+function Propagacao.cenas(dados)
+  if not dados.job.sceneStarts then
+    return 'Este projeto ainda não tem as cenas marcadas, então uma foto pode usar a foto-guia de outra cena. Para separar as cenas, use Preparar.', {}
   end
-  if alvos == 0 then
-    LrDialogs.message('Só há âncoras na seleção', 'Todas as fotos selecionadas têm rótulo azul. Selecione também as fotos que devem receber a edição.', 'info')
-    return
-  end
+  local res, erro = Comum.rodarMotor('scenes', dados.job, Comum.pastaTemporaria('auri-edits'))
+  if not res then return nil, erro end
+  local sem = res.scenesWithoutAnchor or 0
+  return sem == 0 and 'Todas as cenas têm foto-guia.'
+    or string.format('%s sem foto-guia. As fotos delas usam a foto-guia mais parecida de outra cena e entram na coleção “%s”.',
+      plural(sem, 'cena está', 'cenas estão'), COLECAO_REVISAO), res
+end
 
-  local resumo = { alvos = alvos, ancoras = ancoras, cameras = {} }
-  table.sort(ordemCam)
-  for _, m in ipairs(ordemCam) do resumo.cameras[#resumo.cameras + 1] = cameras[m] end
-  local pasta = Comum.pastaTemporaria('auri-edits')
-  if job.sceneStarts then
-    local cenas, erroCenas = Comum.rodarMotor('scenes', job, pasta)
-    if not cenas then
-      LrDialogs.message('O motor não conseguiu ler as cenas.', tostring(erroCenas), 'critical')
-      return
-    end
-    local sem = cenas.scenesWithoutAnchor or 0
-    resumo.cenasAlerta = sem > 0
-    resumo.cenas = sem == 0 and 'Cada foto usa só as âncoras da própria cena. Todas as cenas têm âncora.'
-      or string.format('%s sem âncora. As fotos delas vão usar a âncora mais parecida de outra cena e entrar na coleção “%s”.',
-        plural(sem, 'cena está', 'cenas estão'), COLECAO_REVISAO)
-  else
-    resumo.cenasAlerta = true
-    resumo.cenas = 'Este projeto ainda não tem as cenas marcadas, então uma foto pode usar a âncora de outra cena. Para separar as cenas, cancele e rode Analisar.'
-  end
-  local opcoes = confirmar(resumo)
-  if not opcoes then return end
-  job.options = { adjustExposure = opcoes.ajustarExposicao, applyCameraCalibration = opcoes.calibrarCameras,
-    keepManualEdits = opcoes.manterCorrigidas }
+-- fotos: as mesmas de Propagacao.ler. manter: não mexe nas corrigidas à mão.
+-- Devolve { aplicadas, revisar, texto, problema } ou (nil, título, detalhe). problema = algo falhou.
+function Propagacao.aplicar(catalog, fotos, dados, manter, ui)
+  local job, porId = dados.job, dados.porId
+  job.options = { adjustExposure = prefs.brilho > 1, applyCameraCalibration = prefs.calibrarCameras, keepManualEdits = manter,
+    exposureStrength = FORCA_DO_BRILHO[prefs.brilho], reviewBelow = REVISAR_ACIMA_DE[prefs.revisar] }
 
-  -- 2. Chama o motor.
-  progresso = LrProgressScope { title = 'Auri Edits: analisando ' .. plural(#job.photos, 'foto', 'fotos') }
+  local progresso = Comum.progresso(ui, 'comparando ' .. plural(#job.photos, 'foto', 'fotos'))
   progresso:setIndeterminate()
-  local resultado, erroMotor = Comum.rodarMotor('propagate', job, pasta)
+  local resultado, erroMotor = Comum.rodarMotor('propagate', job, Comum.pastaTemporaria('auri-edits'))
   progresso:done()
-  if not resultado then
-    LrDialogs.message('O motor não conseguiu terminar a análise.', tostring(erroMotor), 'critical')
-    return
-  end
+  if not resultado then return nil, 'O motor não conseguiu terminar.', tostring(erroMotor) end
+  if ui and ui.cancelado then return nil, 'Cancelado', 'Nenhuma foto foi alterada.' end
 
-  -- 3. Aplica.
+  -- Aplica.
   local lista = resultado.results or {}
-  progresso = LrProgressScope { title = 'Auri Edits: aplicando edições' }
+  progresso = Comum.progresso(ui, 'aplicando edições')
   local aplicadas, falhas, primeiroErro, semOpcionais = 0, 0, nil, false
   local revisar = {}
   local pendentes = {} -- não processadas (cancelou no meio): ficam como estão na coleção
@@ -183,7 +88,7 @@ function Propagacao.run(catalog, fotos)
 
   local function aplica(item, alvo, s)
     return LrTasks.pcall(function()
-      catalog:withWriteAccessDo('Auri Edits: edição de ' .. (item.anchorName or 'âncora'), function()
+      catalog:withWriteAccessDo('Auri Edits: edição de ' .. (item.anchorName or 'foto-guia'), function()
         alvo.photo:applyDevelopSettings(s)
       end, { timeout = 60 })
     end)
@@ -213,16 +118,18 @@ function Propagacao.run(catalog, fotos)
       end
     end
     progresso:setPortionComplete(j, #lista)
+    if ui then ui.passo('aplicando edições', j, #lista) end
   end
+  local cancelou = progresso:isCanceled()
   progresso:done()
 
-  -- Âncoras: só o painel Calibração da própria câmera (o resto da âncora não muda).
+  -- Fotos-guia: só o painel Calibração da própria câmera (o resto delas não muda).
   local ancorasCalibradas = 0
   for _, upd in ipairs(resultado.anchorUpdates or {}) do
     local alvo = porId[upd.id]
     if alvo and upd.settings then
       local okA, errA = LrTasks.pcall(function()
-        catalog:withWriteAccessDo('Auri Edits: calibração de ' .. (upd.name or 'âncora'), function()
+        catalog:withWriteAccessDo('Auri Edits: calibração de ' .. (upd.name or 'foto-guia'), function()
           alvo.photo:applyDevelopSettings(upd.settings)
         end, { timeout = 60 })
       end)
@@ -250,13 +157,14 @@ function Propagacao.run(catalog, fotos)
     end, { timeout = 30 })
   end)
 
-  -- 4. Resumo
+  -- Resumo
   local st = resultado.stats or {}
   local linhas = {
-    string.format('%s editadas em %.0f segundos.', plural(aplicadas, 'foto', 'fotos'), st.seconds or 0),
+    plural(aplicadas, 'foto editada.', 'fotos editadas.'),
     string.format('Confiança alta: %d · média: %d · baixa: %d', st.alta or 0, st.media or 0, st.baixa or 0),
-    string.format('%s de %d usadas.', plural(st.anchorsUsed or 0, 'âncora', 'âncoras'), st.anchors or 0),
+    string.format('%s de %d usadas.', plural(st.anchorsUsed or 0, 'foto-guia', 'fotos-guia'), st.anchors or 0),
   }
+  if cancelou then table.insert(linhas, 1, 'Cancelado no meio: as fotos que faltavam ficaram como estavam.') end
   local mantidas = #(resultado.kept or {})
   if mantidas > 0 then
     linhas[#linhas + 1] = plural(mantidas, 'foto corrigida à mão ficou como estava.', 'fotos corrigidas à mão ficaram como estavam.')
@@ -265,20 +173,20 @@ function Propagacao.run(catalog, fotos)
     linhas[#linhas + 1] = string.format('Painel Calibração aplicado em %s.', plural(st.calibrated, 'foto', 'fotos'))
   end
   if ancorasCalibradas > 0 then
-    linhas[#linhas + 1] = string.format('%s receberam só o painel Calibração da câmera.', plural(ancorasCalibradas, 'âncora', 'âncoras'))
+    linhas[#linhas + 1] = string.format('%s receberam só o painel Calibração da câmera.', plural(ancorasCalibradas, 'foto-guia', 'fotos-guia'))
   end
   if (st.otherCamera or 0) > 0 then
-    linhas[#linhas + 1] = string.format('%s usaram âncora de outra câmera (balanço de branco compensado).', plural(st.otherCamera, 'foto', 'fotos'))
+    linhas[#linhas + 1] = string.format('%s usaram foto-guia de outra câmera (balanço de branco compensado).', plural(st.otherCamera, 'foto', 'fotos'))
   end
   if (st.otherScene or 0) > 0 then
-    linhas[#linhas + 1] = plural(st.otherScene, 'foto de cena sem âncora usou a âncora de outra cena.', 'fotos de cenas sem âncora usaram a âncora de outra cena.')
+    linhas[#linhas + 1] = plural(st.otherScene, 'foto de cena sem foto-guia usou a de outra cena.', 'fotos de cenas sem foto-guia usaram a de outra cena.')
   end
   if (st.blackAndWhiteAnchors or 0) > 0 then
     linhas[#linhas + 1] = string.format('%s em preto e branco não serviram de base para fotos coloridas.',
-      plural(st.blackAndWhiteAnchors, 'âncora', 'âncoras'))
+      plural(st.blackAndWhiteAnchors, 'foto-guia', 'fotos-guia'))
   end
   if (st.measuredByCamera or 0) > 0 and (st.measuredByLightroom or 0) == 0 then
-    linhas[#linhas + 1] = 'Dica: rode "Analisar" logo depois da seleção, antes de editar as âncoras. A medição fica bem mais precisa.'
+    linhas[#linhas + 1] = 'Dica: use Preparar logo depois da seleção, antes de editar. A medição fica bem mais precisa.'
   end
   for _, w in ipairs(resultado.warnings or {}) do linhas[#linhas + 1] = '⚠ ' .. w end
   local erros = resultado.errors or {}
@@ -294,7 +202,23 @@ function Propagacao.run(catalog, fotos)
   elseif #revisar > 0 then
     linhas[#linhas + 1] = 'As fotos para revisar estão na coleção “' .. COLECAO_REVISAO .. '”.'
   end
-  LrDialogs.message('Auri Edits: pronto', table.concat(linhas, '\n'), 'info')
+  return { aplicadas = aplicadas, revisar = #revisar, texto = table.concat(linhas, '\n'),
+    problema = cancelou or falhas > 0 or #erros > 0 or not okCol or erroCol == 'aborted' }
+end
+
+-- Menu "Propagar…": pergunta, aplica e mostra o resumo. fotos: as que recebem a edição e as fotos-guia.
+function Propagacao.run(catalog, fotos)
+  local dados, titulo, detalhe = Propagacao.ler(catalog, fotos)
+  if not dados then LrDialogs.message(titulo, detalhe, 'info'); return end
+  local cenas, erro = Propagacao.cenas(dados)
+  if not cenas then LrDialogs.message('O motor não conseguiu ler as cenas.', tostring(erro), 'critical'); return end
+  local resp = LrDialogs.confirm('Propagar para ' .. plural(dados.alvos, 'foto', 'fotos') .. '?',
+    'Cada foto recebe a edição da foto-guia mais parecida, com o brilho e o balanço de branco ajustados para ela.\n\n' .. cenas ..
+    '\n\n“Propagar” não mexe nas fotos que você corrigiu à mão. “Refazer todas” troca também a edição delas.',
+    'Propagar', 'Cancelar', 'Refazer todas')
+  if resp ~= 'ok' and resp ~= 'other' then return end
+  local r, t, d = Propagacao.aplicar(catalog, fotos, dados, resp == 'ok')
+  if r then LrDialogs.message('Auri Edits: pronto', r.texto, 'info') else LrDialogs.message(t, d, 'critical') end
 end
 
 return Propagacao

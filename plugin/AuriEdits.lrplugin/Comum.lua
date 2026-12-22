@@ -6,6 +6,8 @@ local LrTasks = import 'LrTasks'
 local LrPathUtils = import 'LrPathUtils'
 local LrFileUtils = import 'LrFileUtils'
 local LrDate = import 'LrDate'
+local LrDialogs = import 'LrDialogs'
+local LrProgressScope = import 'LrProgressScope'
 
 local Json = require 'Json'
 local Engine = require 'Engine'
@@ -33,12 +35,10 @@ function Comum.ehAzul(raw, fmt)
   return ((raw or {}).colorNameForLabel == 'blue') or rotulo == 'azul' or rotulo == 'blue'
 end
 
--- Fotos do casamento: todas as fotos das pastas onde estão as fotos selecionadas
--- (ou da tira de filme). Assim o painel funciona mesmo de dentro das coleções do plugin.
-function Comum.fotosDoProjeto(catalog)
+-- Pastas das fotos selecionadas (ou da tira de filme, se nada estiver selecionado).
+function Comum.pastasDaSelecao(catalog)
   local alvo = catalog:getTargetPhotos()
-  if #alvo == 0 then return {}, {} end
-  local raw = catalog:batchGetRawMetadata(alvo, { 'path' })
+  local raw = #alvo > 0 and catalog:batchGetRawMetadata(alvo, { 'path' }) or {}
   local pastas, ordem = {}, {}
   for _, photo in ipairs(alvo) do
     local p = (raw[photo] or {}).path
@@ -47,6 +47,13 @@ function Comum.fotosDoProjeto(catalog)
       if dir and not pastas[dir] then pastas[dir] = true; ordem[#ordem + 1] = dir end
     end
   end
+  return ordem
+end
+
+-- Fotos do projeto: todas as fotos das pastas da seleção. Assim funciona mesmo de dentro das coleções
+-- do plugin. Com a janela aberta, valem as pastas dela (Comum.pastas): a seleção muda enquanto se edita.
+function Comum.fotosDoProjeto(catalog)
+  local ordem = Comum.pastas or Comum.pastasDaSelecao(catalog)
   local fotos, vistas, nomes = {}, {}, {}
   for _, dir in ipairs(ordem) do
     local ok, pasta = LrTasks.pcall(function() return catalog:getFolderByPath(dir) end)
@@ -57,7 +64,7 @@ function Comum.fotosDoProjeto(catalog)
       end
     end
   end
-  if #fotos == 0 then return alvo, {} end
+  if #fotos == 0 then return catalog:getTargetPhotos(), {} end
   return fotos, nomes
 end
 
@@ -67,7 +74,7 @@ function Comum.fotosSelecionadas(catalog)
   return catalog:getTargetPhotos() or {}
 end
 
--- As fotos mais as âncoras azuis do projeto que ficaram fora delas.
+-- As fotos mais as fotos-guia azuis do projeto que ficaram fora delas.
 function Comum.comAncorasDoProjeto(catalog, fotos)
   local vistas, todas = {}, {}
   for _, photo in ipairs(fotos) do vistas[photo.localIdentifier] = true; todas[#todas + 1] = photo end
@@ -176,6 +183,26 @@ function Comum.rodarMotor(comando, job, pasta, extras)
   return res
 end
 
+-- Andamento: a barra do Lightroom e, com a janela aberta, a barra dela (ui).
+-- ui: { passo = function(titulo, feitas, total), escopo = barra atual, cancelado = true/nil }
+function Comum.progresso(ui, titulo)
+  local escopo = LrProgressScope { title = 'Auri Edits: ' .. titulo }
+  if ui then ui.escopo = escopo; ui.passo(titulo) end
+  return escopo
+end
+
+-- Roda uma coisa por vez (janela e menu dividem a trava) e mostra o erro, se der. Devolve true se rodou bem.
+function Comum.exclusivo(fn)
+  if Comum.ocupado then
+    LrDialogs.message('O Auri Edits ainda está trabalhando', 'Espere terminar ou cancele pela barra de progresso no alto do Lightroom.', 'info')
+    return false
+  end
+  Comum.ocupado = true
+  local ok, err = LrTasks.pcall(fn)
+  Comum.ocupado = false
+  if not ok then LrDialogs.message('Auri Edits: algo deu errado', tostring(err), 'critical') end
+  return ok
+end
 
 function Comum.motorAusente()
   return 'O programa auri-engine não está na pasta "bin" do plugin. Reinstale o AuriEdits.lrplugin a partir da pasta Compilado.'

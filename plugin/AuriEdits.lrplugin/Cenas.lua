@@ -1,8 +1,10 @@
 --[[
 Cenas.lua: pede ao motor a divisão do projeto em cenas (por câmera) e as fotos
-sugeridas para editar como âncora.
+sugeridas para editar como foto-guia (âncora).
 ]]
 local LrTasks = import 'LrTasks'
+local LrDialogs = import 'LrDialogs'
+local LrApplicationView = import 'LrApplicationView'
 
 local Comum = require 'Comum'
 
@@ -15,19 +17,35 @@ local function acharColecao(catalog, nome)
   return nil
 end
 
--- As fotos do projeto que estão na coleção "Início de cena", do jeito que o motor lê (nil se não houver).
-function Cenas.inicios(catalog)
-  local col = acharColecao(catalog, Comum.COLECAO_INICIOS)
-  if not col then return nil end
+-- As fotos do projeto que estão numa coleção do plugin. Devolve a lista e a coleção.
+-- projeto (opcional): fotos do projeto, se quem chama já tem.
+function Cenas.naColecao(catalog, nome, projeto)
+  local col = acharColecao(catalog, nome)
+  if not col then return {}, nil end
   local doProjeto = {}
-  for _, photo in ipairs((Comum.fotosDoProjeto(catalog))) do doProjeto[photo.localIdentifier] = true end
+  for _, photo in ipairs(projeto or (Comum.fotosDoProjeto(catalog))) do doProjeto[photo.localIdentifier] = true end
   local fotos = {}
   for _, photo in ipairs(col:getPhotos() or {}) do
     if doProjeto[photo.localIdentifier] then fotos[#fotos + 1] = photo end
   end
+  return fotos, col
+end
+
+-- As fotos do projeto que estão na coleção "Início de cena", do jeito que o motor lê (nil se não houver).
+function Cenas.inicios(catalog)
+  local fotos = Cenas.naColecao(catalog, Comum.COLECAO_INICIOS)
   if #fotos == 0 then return nil end
   local lista = Comum.coletar(catalog, fotos, { rejeitadas = true })
   return #lista > 0 and lista or nil
+end
+
+-- Tira (ou devolve) as marcas de início de cena deste projeto. As fotos não mudam.
+function Cenas.mudarInicios(catalog, fotos, por)
+  local r = catalog:withWriteAccessDo('Auri Edits: início de cena', function()
+    local col = catalog:createCollection(Comum.COLECAO_INICIOS, nil, true)
+    if por then col:addPhotos(fotos) else col:removePhotos(fotos) end
+  end, { timeout = 30 })
+  if r == 'aborted' then error('O catálogo está ocupado. Tente de novo.', 0) end
 end
 
 -- Primeira análise do projeto: põe na coleção "Início de cena" a primeira foto de cada cena achada pelo motor.
@@ -81,19 +99,29 @@ function Cenas.montarColecao(catalog, porId, ids, escopo)
       if #fotos > 0 then col:addPhotos(fotos) end
     end, { timeout = 30 })
   end)
-  if not ok then return nil, tostring(err) end
+  if not ok or not col then return nil, ok and 'o catálogo está ocupado. Tente de novo.' or tostring(err) end
   return col, #fotos
 end
 
-function Cenas.colecao(catalog)
-  return acharColecao(catalog, Comum.COLECAO_SUGERIDAS)
-end
-
--- Mostra uma coleção na Biblioteca (se o Lightroom permitir).
-function Cenas.mostrar(catalog, col)
-  if not col then return false end
-  local ok = LrTasks.pcall(function() catalog:setActiveSources({ col }) end)
-  return ok
+-- Abre uma coleção do plugin no módulo pedido ('library' ou 'develop'), na primeira foto do projeto.
+-- Devolve quantas fotos do projeto há nela (0 = não abriu nada).
+function Cenas.abrir(catalog, nome, modulo)
+  local fotos, col = Cenas.naColecao(catalog, nome)
+  if #fotos == 0 then return 0 end
+  local raw = catalog:batchGetRawMetadata(fotos, { 'dateTimeOriginal' })
+  local primeira, hora = fotos[1], math.huge
+  for _, photo in ipairs(fotos) do
+    local h = tonumber((raw[photo] or {}).dateTimeOriginal) or math.huge
+    if h < hora then primeira, hora = photo, h end
+  end
+  local ok = LrTasks.pcall(function()
+    catalog:setActiveSources({ col })
+    LrTasks.sleep(0.3) -- a seleção só pega depois que a tira de filme troca
+    catalog:setSelectedPhotos(primeira, {})
+    LrApplicationView.switchToModule(modulo)
+  end)
+  if not ok then LrDialogs.message('Auri Edits', 'Abra a coleção “' .. nome .. '” no painel Coleções.', 'info') end
+  return #fotos
 end
 
 return Cenas
