@@ -84,8 +84,10 @@ public struct Job: Codable {
     public var catalog: String?
     public var options: JobOptions?
     public var photos: [JobPhoto]
-    public init(version: Int = 1, catalog: String? = nil, options: JobOptions? = nil, photos: [JobPhoto]) {
-        self.version = version; self.catalog = catalog; self.options = options; self.photos = photos
+    /// Primeira foto de cada cena do projeto (podem não estar em `photos`). Sem isto, o Propagar não separa cenas.
+    public var sceneStarts: [JobPhoto]?
+    public init(version: Int = 1, catalog: String? = nil, options: JobOptions? = nil, photos: [JobPhoto], sceneStarts: [JobPhoto]? = nil) {
+        self.version = version; self.catalog = catalog; self.options = options; self.photos = photos; self.sceneStarts = sceneStarts
     }
 }
 
@@ -101,6 +103,8 @@ public struct PhotoResult: Codable {
     public var exposureDelta: Double
     public var calibrated: Bool
     public var otherCamera: Bool
+    /// A cena da foto não tem âncora: usou a de outra cena.
+    public var otherScene: Bool
     public var settings: DevelopSettings
 }
 
@@ -130,6 +134,8 @@ public struct JobStats: Codable {
     public var calibrated = 0
     /// Fotos que copiaram âncora de outra câmera (com balanço de branco compensado).
     public var otherCamera = 0
+    /// Fotos de cenas sem âncora, que copiaram âncora de outra cena.
+    public var otherScene = 0
     /// Âncoras que receberam o painel Calibração da própria câmera nesta rodada.
     public var anchorsCalibrated = 0
     /// Fotos medidas pela renderização do Lightroom / pela prévia da câmera.
@@ -138,14 +144,14 @@ public struct JobStats: Codable {
     public var seconds = 0.0
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case targets, anchors, anchorsUsed, blackAndWhiteAnchors, alta, media, baixa, withoutAnchor, calibrated, otherCamera, anchorsCalibrated, measuredByLightroom, measuredByCamera, seconds }
+    enum CodingKeys: String, CodingKey { case targets, anchors, anchorsUsed, blackAndWhiteAnchors, alta, media, baixa, withoutAnchor, calibrated, otherCamera, otherScene, anchorsCalibrated, measuredByLightroom, measuredByCamera, seconds }
     // Histórico de versões antigas pode não ter todos os campos.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func i(_ k: CodingKeys) -> Int { ((try? c.decodeIfPresent(Int.self, forKey: k)) ?? nil) ?? 0 }
         targets = i(.targets); anchors = i(.anchors); anchorsUsed = i(.anchorsUsed); blackAndWhiteAnchors = i(.blackAndWhiteAnchors)
         alta = i(.alta); media = i(.media); baixa = i(.baixa); withoutAnchor = i(.withoutAnchor); calibrated = i(.calibrated)
-        otherCamera = i(.otherCamera); anchorsCalibrated = i(.anchorsCalibrated)
+        otherCamera = i(.otherCamera); otherScene = i(.otherScene); anchorsCalibrated = i(.anchorsCalibrated)
         measuredByLightroom = i(.measuredByLightroom); measuredByCamera = i(.measuredByCamera)
         seconds = ((try? c.decodeIfPresent(Double.self, forKey: .seconds)) ?? nil) ?? 0
     }
@@ -172,5 +178,5 @@ public struct JobResult: Codable {
 }
 
 public enum AuriEngine {
-    public static let version = "0.6.13"
+    public static let version = "0.7.0"
 }

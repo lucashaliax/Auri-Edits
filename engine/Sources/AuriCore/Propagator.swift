@@ -17,7 +17,8 @@ struct Analyzed {
     let features: Features
     let sqrtHist: [Double]
     /// Corpo da câmera: modelo + número de série (quando houver).
-    var body: String { (photo.cameraSerial ?? "").isEmpty ? meta.model : meta.model + " #" + photo.cameraSerial! }
+    var body: String { Analyzed.body(meta.model, photo.cameraSerial) }
+    static func body(_ model: String, _ serial: String?) -> String { (serial ?? "").isEmpty ? model : model + " #" + serial! }
 }
 
 public final class Propagator {
@@ -143,14 +144,21 @@ public final class Propagator {
         }
 
         // 4. Para cada foto, a âncora mais parecida de qualquer câmera
-        //    (âncora de outra câmera leva uma pequena penalidade).
+        //    (âncora de outra câmera leva uma pequena penalidade). Com as cenas marcadas, só as âncoras da
+        //    mesma cena concorrem; cena sem âncora usa as de outras cenas e vai para revisão.
+        let lines = SceneLines(job.sceneStarts ?? [])
+        func candidates(_ t: Analyzed) -> (anchors: [Analyzed], sameScene: Bool?) {
+            guard let same = lines?.sameScene(t, anchors) else { return (anchors, nil) }
+            return same.isEmpty ? (anchors, false) : (same, true)
+        }
         var used = Set<String>()
         var out = [PhotoResult?](repeating: nil, count: targets.count)
         DispatchQueue.concurrentPerform(iterations: targets.count) { i in
             let t = targets[i]
             var best: (Double, Analyzed, Bool)?
             var nearest: (dt: Double, d: Double, a: Analyzed)?
-            for a in anchors {
+            let (pool, sameScene) = candidates(t)
+            for a in pool {
                 let other = a.meta.model != t.meta.model
                 let d = distance(t, a) + (other ? settings.otherCameraPenalty : 0)
                 if best == nil || d < best!.0 { best = (d, a, other) }
@@ -165,7 +173,7 @@ public final class Propagator {
             }
             guard let (score, a, other) = best else { return }
             let r = buildResult(target: t, anchor: a, score: score, otherCamera: other,
-                                anchorAsShot: anchorAsShot[a.photo.id], settings: s)
+                                sameScene: sameScene, anchorAsShot: anchorAsShot[a.photo.id], settings: s)
             lock.lock(); out[i] = r; lock.unlock()
         }
 
@@ -185,10 +193,12 @@ public final class Propagator {
                       let x = used0[p.photo.id], x == used0[n.photo.id], x != cur.anchorId,
                       t.meta.time - p.meta.time <= Propagator.neighborSeconds, n.meta.time - t.meta.time <= Propagator.neighborSeconds,
                       let a = anchorById[x] else { continue }
+                let (pool, sameScene) = candidates(t)
+                guard pool.contains(where: { $0.photo.id == x }) else { continue }
                 // A âncora das vizinhas pode ser de outra câmera: aí o balanço de branco é convertido.
                 let other = a.meta.model != t.meta.model
                 out[i] = buildResult(target: t, anchor: a, score: distance(t, a) + (other ? settings.otherCameraPenalty : 0),
-                                     otherCamera: other, anchorAsShot: anchorAsShot[a.photo.id], settings: s)
+                                     otherCamera: other, sameScene: sameScene, anchorAsShot: anchorAsShot[a.photo.id], settings: s)
             }
         }
 
@@ -212,6 +222,7 @@ public final class Propagator {
             switch r.confidence { case .alta: result.stats.alta += 1; case .media: result.stats.media += 1; case .baixa: result.stats.baixa += 1 }
             if r.calibrated { result.stats.calibrated += 1 }
             if r.otherCamera { result.stats.otherCamera += 1 }
+            if r.otherScene { result.stats.otherScene += 1 }
         }
         result.stats.anchorsUsed = used.count
         result.stats.seconds = Date().timeIntervalSince(start)
@@ -235,7 +246,7 @@ public final class Propagator {
     // MARK: - Ajustes de uma foto
 
     func buildResult(target t: Analyzed, anchor a: Analyzed, score: Double, otherCamera: Bool,
-                     anchorAsShot: (Double, Double)?, settings s: EngineSettings) -> PhotoResult {
+                     sameScene: Bool?, anchorAsShot: (Double, Double)?, settings s: EngineSettings) -> PhotoResult {
         var out = SettingsFilter.globalOnly(a.photo.settings ?? [:])
         let anc = a.photo.settings ?? [:]
         let dt = abs(t.meta.time - a.meta.time)
@@ -263,7 +274,8 @@ public final class Propagator {
         let baseExp = anc["Exposure2012"]?.number ?? 0
         out["Exposure2012"] = .number(round2(baseExp + dE))
 
-        // Balanço de branco: mesma câmera e mesma cena (até sceneWindowSeconds) copia o da âncora.
+        // Balanço de branco: mesma câmera e mesma cena copia o da âncora
+        // (sem as cenas marcadas, mesma cena = até sceneWindowSeconds).
         // Fora disso, mantém a correção que você fez na âncora em relação ao As Shot,
         // e entre cenas diferentes acompanha um pouco a cor da luz.
         // Âncora de outra câmera (v0.5.0): a correção vai relativa ao As Shot de cada câmera.
@@ -279,7 +291,7 @@ public final class Propagator {
                     ? (t.photo.temperature!, t.photo.tint!)
                     : asShot.entries[cacheKey(t.photo)].map { ($0.temperature, $0.tint) })
             let aAs = anchorAsShot ?? (otherCamera ? asShotOf(a) : nil)
-            if !otherCamera && dt <= s.sceneWindowSeconds {
+            if !otherCamera && (sameScene ?? (dt <= s.sceneWindowSeconds)) {
                 // Mesma câmera e mesma cena: copia o da âncora (a luz é a mesma; ignora os "pulos" do AWB).
                 temp = aT
                 tint = aTi
@@ -316,8 +328,8 @@ public final class Propagator {
         }
 
         return PhotoResult(id: t.photo.id, name: t.photo.displayName, anchorId: a.photo.id, anchorName: a.photo.displayName,
-                           confidence: confidence(score), score: round2(score), exposureDelta: round2(dE * 1000) / 1000,
-                           calibrated: calibrated, otherCamera: otherCamera, settings: out)
+                           confidence: sameScene == false && confidence(score) == .alta ? .media : confidence(score), score: round2(score), exposureDelta: round2(dE * 1000) / 1000,
+                           calibrated: calibrated, otherCamera: otherCamera, otherScene: sameScene == false, settings: out)
     }
 }
 

@@ -115,6 +115,33 @@ final class AuriCoreTests: XCTestCase {
         XCTAssertFalse(manual(0.9, 5700, path: "/nova"))   // nunca propagada
     }
 
+    // Com as cenas marcadas, a âncora da própria cena ganha da mais parecida de outra cena.
+    func testMarkedScenesLimitAnchors() {
+        func photo(_ id: String, _ t: Double, _ rb: Double, model: String = "Canon EOS R", temp: Double? = nil) -> JobPhoto {
+            let f = Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16))
+            return JobPhoto(id: id, name: id, isAnchor: temp != nil, settings: temp.map { ["Temperature": .number($0), "Tint": .number(0)] },
+                            whiteBalance: "As Shot", temperature: 5000, tint: 0, meta: PhotoMeta(model: model, time: t), features: f)
+        }
+        // Cenas: 0–99, 100–4999, 5000 em diante (sem âncora). "b" parece mais com a1; "c" é da outra câmera, sem marcas.
+        let a1 = photo("a1", 0, 0.2, temp: 6000), a2 = photo("a2", 100, 0.6, temp: 4000)
+        let b = photo("b", 110, 0.2), far = photo("far", 4900, 0.6), c = photo("c", 120, 0.2, model: "Canon EOS R8"), d = photo("d", 5000, 0.6)
+        let job = Job(photos: [a1, a2, b, far, c, d], sceneStarts: [a1, a2, d])
+        let p = Propagator(settings: EngineSettings(), library: .defaults)
+        let out = p.run(job: job) { _ in throw ImageLoaderError.unsupported("") }
+        func r(_ id: String) -> PhotoResult { out.results.first { $0.id == id }! }
+        XCTAssertEqual(r("b").anchorId, "a2"); XCTAssertEqual(r("c").anchorId, "a2")
+        XCTAssertEqual(r("far").settings["Temperature"]?.number, 4000)   // mesma cena, 80 min depois: copia
+        XCTAssertFalse(r("b").otherScene)
+        XCTAssertTrue(r("d").otherScene); XCTAssertNotEqual(r("d").confidence, .alta)
+        XCTAssertEqual(out.stats.otherScene, 1)
+        let sc = p.scenes(job: job, analyze: { _ in throw ImageLoaderError.unsupported("") }, options: SceneOptions())
+        XCTAssertTrue(sc.marked); XCTAssertEqual(sc.scenesWithoutAnchor, 1)
+        XCTAssertEqual(sc.scenes.filter { $0.camera == "Canon EOS R" }.map { $0.count }, [1, 3, 1])
+        // Sem marcas: como antes, a mais parecida.
+        let old = p.run(job: Job(photos: job.photos)) { _ in throw ImageLoaderError.unsupported("") }
+        XCTAssertEqual(old.results.first { $0.id == "d" }?.otherScene, false)
+    }
+
     // Dois corpos do mesmo modelo não são vizinhos um do outro.
     func testSameModelBodiesAreSeparate() {
         func f(_ rb: Double) -> Features { Features(logmean: -2, p5: -5, p50: -2, p95: 0, clip: 0, rb: rb, gm: 0, hist: Array(repeating: 1.0 / 64, count: 64), grid: Array(repeating: -2, count: 16)) }

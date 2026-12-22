@@ -14,6 +14,7 @@ local Comum = {}
 
 Comum.COLECAO_SUGERIDAS = 'Auri Edits · Editar estas'
 Comum.COLECAO_REVISAO = 'Auri Edits · Revisar'
+Comum.COLECAO_INICIOS = 'Início de cena' -- primeira foto de cada cena; o usuário corrige
 
 -- Ajustes que dizem se uma foto propagada foi corrigida à mão. Mesma lista de PropagatedRecord.keys (motor).
 Comum.CHAVES_EDICAO = { 'ToneCurvePV2012', 'ToneCurvePV2012Red', 'ToneCurvePV2012Green', 'ToneCurvePV2012Blue',
@@ -90,7 +91,8 @@ end
 
 -- Lê do catálogo o que o motor precisa de cada foto.
 -- opcoes.ajustes: manda os ajustes das âncoras; opcoes.balanco: manda o balanço de branco e os
--- ajustes principais de todas. Rejeitadas (bandeira preta), vídeos e cópias virtuais ficam de fora.
+-- ajustes principais de todas. Rejeitadas (bandeira preta), vídeos e cópias virtuais ficam de fora
+-- (opcoes.rejeitadas: aceita as rejeitadas; uma delas ainda pode marcar o início de uma cena).
 function Comum.coletar(catalog, fotos, opcoes, progresso)
   opcoes = opcoes or {}
   local raw = catalog:batchGetRawMetadata(fotos, { 'path', 'colorNameForLabel', 'isVirtualCopy', 'fileFormat', 'dateTimeOriginal', 'pickStatus' })
@@ -99,7 +101,7 @@ function Comum.coletar(catalog, fotos, opcoes, progresso)
   local n = { ancoras = 0, alvos = 0, ignoradas = 0 }
   for i, photo in ipairs(fotos) do
     local r, m = raw[photo] or {}, fmt[photo] or {}
-    if r.fileFormat == 'VIDEO' or r.isVirtualCopy or not r.path or r.pickStatus == -1 then
+    if r.fileFormat == 'VIDEO' or r.isVirtualCopy or not r.path or (r.pickStatus == -1 and not opcoes.rejeitadas) then
       n.ignoradas = n.ignoradas + 1
     else
       local id = tostring(photo.localIdentifier)

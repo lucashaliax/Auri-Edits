@@ -1,14 +1,16 @@
 import Foundation
 
-/// Divide o casamento em cenas (por câmera) e sugere quais fotos editar como âncora.
+/// Divide o projeto em cenas (por câmera) e sugere quais fotos editar como âncora.
 ///
-/// Uma cena é uma sequência da mesma câmera sem pausa longa e sem mudança brusca de cor ou luz.
+/// Uma cena é uma sequência da mesma câmera no mesmo lugar e com a mesma luz. Se o usuário marcou onde
+/// cada uma começa (Job.sceneStarts), valem as marcas dele.
 /// A sugestão simula o Propagar: escolhe, em cada cena, as fotos que deixariam o maior número
 /// de fotos com confiança alta, até que quase toda a cena esteja coberta.
 public struct SceneOptions {
     public var sensitivity: Int = 3
-    public var gapSeconds = 240.0
-    public var jump = 1.6
+    /// Quanto uma pausa entre dois trechos conta contra juntá-los, e o limite para juntar.
+    var gapWeight = 1.5
+    var mergeBelow = 3.0
     /// Grupo mínimo de fotos descobertas que justifica mais uma âncora.
     public var minGroup = 6
     /// No máximo uma âncora sugerida a cada N fotos da cena (mais uma).
@@ -51,6 +53,10 @@ public struct ScenesOutput: Codable {
     public var suggestedIds: [String] = []
     public var scenesNeedingAnchor = 0
     public var scenesCovered = 0
+    /// As cenas vieram das marcas do usuário (Job.sceneStarts).
+    public var marked = false
+    /// Cenas com foto para editar e nenhuma âncora dentro delas.
+    public var scenesWithoutAnchor = 0
     /// Fotos em cenas pequenas demais para sugerir âncora e sem cobertura.
     public var smallUncovered = 0
     /// Âncoras que ainda têm a curva copiada de outra âncora numa propagação anterior.
@@ -58,58 +64,70 @@ public struct ScenesOutput: Codable {
     public init() {}
 }
 
-extension Propagator {
-    func sceneVector(_ a: Analyzed) -> [Double] {
-        let s = settings
-        var v = a.sqrtHist.map { $0 * s.histogramWeight }
-        v.append(a.features.rb * s.colorWeight); v.append(a.features.gm * s.colorWeight)
-        v.append(a.features.logmean * s.brightnessWeight)
-        v.append(a.meta.flashFired ? s.flashPenalty : 0)
-        return v
-    }
+/// Onde cada cena começa (coleção "Início de cena"). Vale por câmera: câmera sem nenhuma marca usa as das outras.
+struct SceneLines {
+    typealias Key = (time: Double, name: String)
+    private var byBody: [String: [Key]] = [:]
+    private var all: [Key] = []
 
-    static func euclid(_ a: [Double], _ b: [Double]) -> Double {
-        var s = 0.0
-        for i in 0..<min(a.count, b.count) { let d = a[i] - b[i]; s += d * d }
-        return s.squareRoot()
-    }
-
-    static func median(_ vs: [[Double]]) -> [Double] {
-        guard let n = vs.first?.count else { return [] }
-        return (0..<n).map { i in
-            let c = vs.map { $0[i] }.sorted()
-            return c.count % 2 == 1 ? c[c.count / 2] : (c[c.count / 2 - 1] + c[c.count / 2]) / 2
+    init?(_ starts: [JobPhoto]) {
+        for p in starts {
+            guard let m = p.meta ?? p.captureTime.map({ _ in PhotoMeta(model: p.cameraModel ?? "", time: 0) }) else { continue }
+            let a = p.adjusted(m)
+            add(body: Analyzed.body(a.model, p.cameraSerial), (a.time, p.displayName))
         }
+        if all.isEmpty { return nil }
+        sort()
+    }
+    init(_ starts: [Analyzed]) { for a in starts { add(body: a.body, SceneLines.key(a)) }; sort() }
+
+    private mutating func add(body: String, _ k: Key) { byBody[body, default: []].append(k); all.append(k) }
+    private mutating func sort() { all.sort { $0 < $1 }; for b in byBody.keys { byBody[b]!.sort { $0 < $1 } } }
+    static func key(_ a: Analyzed) -> Key { (a.meta.time, a.photo.displayName) }
+
+    /// Começo da cena da foto e começo da cena seguinte.
+    func span(_ t: Analyzed) -> (from: Key?, to: Key?) {
+        let marks = byBody[t.body] ?? all, k = SceneLines.key(t)
+        return (marks.last { $0 <= k }, marks.first { $0 > k })
+    }
+    static func contains(_ s: (from: Key?, to: Key?), _ a: Analyzed) -> Bool {
+        let k = key(a)
+        return (s.from.map { $0 <= k } ?? true) && (s.to.map { k < $0 } ?? true)
+    }
+    /// Fotos da mesma cena, entre as dadas (de qualquer câmera).
+    func sameScene(_ t: Analyzed, _ list: [Analyzed]) -> [Analyzed] {
+        let s = span(t)
+        return list.filter { SceneLines.contains(s, $0) }
+    }
+}
+
+extension Propagator {
+    /// Medidas usadas só para dividir em cenas (pesos conferidos contra as 39 cenas marcadas pelo usuário).
+    func sceneVector(_ a: Analyzed) -> [Double] {
+        a.sqrtHist.map { $0 * 3 } + [a.features.rb * 2, a.features.gm * 2, a.features.logmean, a.meta.flashFired ? 2 : 0]
     }
 
-    /// Cortes de cena de uma câmera (fotos já em ordem de horário).
+    /// Cenas de uma câmera (fotos já em ordem de horário). Começa com cada foto sozinha e vai juntando os
+    /// trechos vizinhos mais parecidos; pausa entre eles atrapalha a junção. Para quando os que sobram são diferentes.
     func segment(_ photos: [Analyzed], _ o: SceneOptions) -> [[Analyzed]] {
         guard !photos.isEmpty else { return [] }
-        let vec = photos.map(sceneVector)
-        var segs: [[Int]] = [[0]]
-        for i in 1..<max(1, photos.count) where photos.count > 1 {
-            let cur = segs[segs.count - 1]
-            let ref = Propagator.median(cur.suffix(8).map { vec[$0] })
-            let gap = photos[i].meta.time - photos[i - 1].meta.time
-            if gap > o.gapSeconds * o.factor || Propagator.euclid(vec[i], ref) > o.jump * o.factor {
-                segs.append([i])
-            } else {
-                segs[segs.count - 1].append(i)
-            }
+        var segs = photos.enumerated().map { (first: $0.offset, n: 1.0, mean: sceneVector($0.element)) }
+        func cost(_ k: Int) -> Double {
+            let a = segs[k], b = segs[k + 1]
+            var d = 0.0
+            for i in 0..<min(a.mean.count, b.mean.count) { let x = a.mean[i] - b.mean[i]; d += x * x }
+            let gap = max(0, photos[b.first].meta.time - photos[b.first - 1].meta.time) / 60
+            return (a.n * b.n / (a.n + b.n) * d).squareRoot() + o.gapWeight * log1p(gap)
         }
-        // Pedaços de 1 ou 2 fotos (um flash, uma foto de detalhe) entram na cena vizinha mais próxima.
-        var merged: [[Int]] = []
-        for s in segs {
-            if s.count < 3, let last = merged.last,
-               photos[s[0]].meta.time - photos[last[last.count - 1]].meta.time <= o.gapSeconds * o.factor * 2.5 {
-                merged[merged.count - 1].append(contentsOf: s)
-            } else {
-                merged.append(s)
-            }
+        var costs = (0..<(segs.count - 1)).map(cost)
+        while let k = costs.indices.min(by: { costs[$0] < costs[$1] }), costs[k] <= o.mergeBelow * o.factor {
+            let a = segs[k], b = segs[k + 1], n = a.n + b.n
+            segs[k] = (a.first, n, zip(a.mean, b.mean).map { ($0 * a.n + $1 * b.n) / n })
+            segs.remove(at: k + 1); costs.remove(at: k)
+            if k < costs.count { costs[k] = cost(k) }
+            if k > 0 { costs[k - 1] = cost(k - 1) }
         }
-        // Um pedaço pequeno no começo junta com o seguinte.
-        if merged.count > 1, merged[0].count < 3 { merged[1].insert(contentsOf: merged[0], at: 0); merged.removeFirst() }
-        return merged.map { $0.map { photos[$0] } }
+        return segs.indices.map { i in Array(photos[segs[i].first..<(i + 1 < segs.count ? segs[i + 1].first : photos.count)]) }
     }
 
     public func scenes(job: Job, analyze: PhotoAnalyzer, options o: SceneOptions) -> ScenesOutput {
@@ -133,6 +151,8 @@ extension Propagator {
         out.anchors = anchors.count
 
         let byCam = Dictionary(grouping: all, by: { $0.body })
+        let marks = SceneLines(job.sceneStarts ?? [])
+        out.marked = marks != nil
         let cover = o.coverBelow ?? settings.highConfidenceBelow
 
         // Cenas de todas as câmeras em ordem de horário: a sugestão de uma câmera já conta como
@@ -140,8 +160,18 @@ extension Propagator {
         var segs = [(cam: String, photos: [Analyzed])]()
         for cam in byCam.keys.sorted() {
             let photos = byCam[cam]!.sorted { $0.meta.time < $1.meta.time || ($0.meta.time == $1.meta.time && $0.photo.displayName < $1.photo.displayName) }
-            for seg in segment(photos, o) { segs.append((cam, seg)) }
+            if let l = marks {
+                var seg = [Analyzed]()
+                for p in photos {
+                    if let last = seg.last, !SceneLines.contains(l.span(last), p) { segs.append((cam, seg)); seg = [] }
+                    seg.append(p)
+                }
+                segs.append((cam, seg))
+            } else {
+                for seg in segment(photos, o) { segs.append((cam, seg)) }
+            }
         }
+        let lines = marks ?? SceneLines(segs.map { $0.photos[0] })
         segs.sort { $0.photos[0].meta.time < $1.photos[0].meta.time || ($0.photos[0].meta.time == $1.photos[0].meta.time && $0.cam < $1.cam) }
 
         // Mesma régua do Propagar: aparência + tempo, e penalidade para âncora de outra câmera.
@@ -152,8 +182,10 @@ extension Propagator {
         var id = 0
         for (cam, seg) in segs {
             id += 1
-            // Melhor nota atual de cada foto com as âncoras (e sugestões) que já existem.
-            var best = seg.map { t in t.photo.isAnchor ? 0 : (pool.map { d(t, $0) }.min() ?? .infinity) }
+            // Melhor nota atual de cada foto com as âncoras (e sugestões) que já existem na mesma cena.
+            let inScene = lines.sameScene(seg[0], pool)
+            var best = seg.map { t in t.photo.isAnchor ? 0 : (inScene.map { d(t, $0) }.min() ?? .infinity) }
+            if lines.sameScene(seg[0], anchors).isEmpty { out.scenesWithoutAnchor += 1 }
             var suggested = [Int]()
             let cap = min(o.maxPerScene, 1 + seg.count / o.photosPerExtraAnchor)
             let candidates = seg.indices.filter { !seg[$0].photo.isAnchor }
@@ -167,7 +199,8 @@ extension Propagator {
                     for j in open { let dd = c == j ? 0 : d(seg[j], seg[c]); if dd < cover { n += 1 }; sum += min(dd, 10) }
                     if pick == nil || n > pick!.1 || (n == pick!.1 && sum < pick!.2) { pick = (c, n, sum) }
                 }
-                guard let p = pick, p.1 >= o.minGroup else { break }
+                // A primeira âncora de uma cena sem nenhuma é sempre sugerida, mesmo que cubra poucas fotos.
+                guard let p = pick, p.1 >= o.minGroup || (suggested.isEmpty && inScene.isEmpty) else { break }
                 suggested.append(p.0)
                 pool.append(seg[p.0])
                 for j in seg.indices { best[j] = min(best[j], j == p.0 ? 0 : d(seg[j], seg[p.0])) }

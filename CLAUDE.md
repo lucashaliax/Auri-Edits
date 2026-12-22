@@ -17,7 +17,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 ## Compilar e testar
 
 - Xcode instalado. Sempre usar `--scratch-path "$HOME/Library/Caches/Auri Edits Build/<engine|engine-debug>"`
-  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (26 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
+  (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (27 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
 - Não há Lua no Mac: conferir os .lua por balanço de blocos e sintaxe com cuidado.
 - O usuário instala e testa no Lightroom. **Não operar o Lightroom.**
 
@@ -69,4 +69,8 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 - Propagar pergunta toda vez se mantém as fotos corrigidas à mão (`PropagatedRecord.isManual`).
 - Menu Propagar: edita só as selecionadas, com as âncoras do projeto inteiro.
 - Cena = mesmo lugar e mesma luz, em sequência; pose, pessoas e enquadramento não abrem cena.
-  O Propagar ainda ignora as cenas (P1 em `PROBLEMAS-E-DESCOBERTAS.md`): gabarito e protótipos em `testes/cenas-gabarito/`.
+  Vêm da coleção "Início de cena" (`Job.sceneStarts`, `SceneLines`), que o Analisar só preenche se o projeto não tiver marcas.
+  Com marcas, só concorrem âncoras da mesma cena e o balanço de branco é copiado pela cena, não pelos 10 min.
+  Cena sem âncora usa outra cena, com confiança no máximo média. Sem marcas, vale a regra antiga.
+- Divisão automática: `Propagator.segment`. Gabarito e protótipos em `testes/cenas-gabarito/`.
+- Ponto de volta: tag `antes-das-cenas` (v0.6.13) e `testes/marco-antes-das-cenas/`.

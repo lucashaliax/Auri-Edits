@@ -195,13 +195,14 @@ local function mostrarJanela(est)
     end
 
     local st2, cor2
-    if sugeridas == 0 and ancoras > 0 then
+    local semAncora = res.scenesWithoutAnchor or 0
+    if semAncora == 0 and sugeridas == 0 and ancoras > 0 then
       st2, cor2 = string.format('✓ %s · todas as cenas têm âncora', plural(ancoras, 'âncora azul', 'âncoras azuis')), VERDE
     elseif ancoras == 0 then
       st2, cor2 = string.format('Nenhuma âncora azul ainda. Sugestão: editar %s.', plural(sugeridas, 'foto', 'fotos')), LARANJA
     else
-      st2, cor2 = string.format('%s · faltam âncoras em %s (%s)', plural(ancoras, 'âncora azul', 'âncoras azuis'),
-        plural(res.scenesNeedingAnchor or 0, 'cena', 'cenas'), plural(sugeridas, 'foto sugerida', 'fotos sugeridas')), LARANJA
+      st2, cor2 = string.format('%s · %s sem âncora · %s', plural(ancoras, 'âncora azul', 'âncoras azuis'),
+        plural(semAncora, 'cena', 'cenas'), plural(sugeridas, 'foto sugerida', 'fotos sugeridas')), LARANJA
     end
 
     local st3, cor3
@@ -239,10 +240,10 @@ local function mostrarJanela(est)
       f:group_box {
         title = '1. Analisar', width = LARG,
         texto(st1, cor1),
-        nota('Mede cor e luz de cada foto numa prévia do Lightroom, divide em cenas (cada câmera separada) e sugere qual foto editar em cada cena. Rode logo depois da seleção, antes de editar. "Analisar selecionadas" vale só para as fotos selecionadas na Biblioteca e mantém as sugestões do resto do projeto.'),
+        nota('Mede cor e luz de cada foto numa prévia do Lightroom, divide em cenas (cada câmera separada) e sugere qual foto editar em cada cena. Rode logo depois da seleção, antes de editar. A primeira foto de cada cena vai para a coleção “' .. Comum.COLECAO_INICIOS .. '”: corrija e rode de novo. "Analisar selecionadas" vale só para as fotos selecionadas na Biblioteca e mantém as sugestões do resto do projeto.'),
         f:row {
-          f:static_text { title = 'Divisão em cenas:', width = 120 },
-          f:slider { value = bind 'sens', min = 1, max = 5, integral = true, width = 170 },
+          f:static_text { title = res.marked and 'Cenas: valem as suas' or 'Divisão em cenas:', width = 140 },
+          f:slider { value = bind 'sens', min = 1, max = 5, integral = true, width = 170, enabled = not res.marked },
           f:static_text { title = bind 'sensNome', width = 130 },
         },
         f:row {
@@ -265,7 +266,7 @@ local function mostrarJanela(est)
       f:group_box {
         title = '3. Propagar', width = LARG,
         texto(st3, cor3),
-        nota('Cada foto recebe a edição da âncora mais parecida, de qualquer câmera. As que merecem revisão vão para a coleção “' .. Comum.COLECAO_REVISAO .. '”.'),
+        nota('Cada foto recebe a edição da âncora mais parecida da mesma cena, de qualquer câmera. As que merecem revisão vão para a coleção “' .. Comum.COLECAO_REVISAO .. '”.'),
         f:row {
           f:spacer { width = CAIXA - 180 - 10 },
           botao('Propagar…', 'propagar', ancoras > 0 and alvos > 0, 180),

@@ -43,6 +43,17 @@ function Passos.analisar(catalog, fotos, soSelecionadas)
     if not res then return 'O motor não respondeu: ' .. tostring(porId), false end
   end
 
+  -- Projeto ainda sem marcas: a divisão do motor vira a coleção "Início de cena", para o usuário corrigir.
+  local textoCenas
+  if res.marked then
+    textoCenas = 'As cenas seguem a sua coleção “' .. Comum.COLECAO_INICIOS .. '”.'
+  elseif not soSelecionadas then
+    local okI, erroI = Cenas.marcarInicios(catalog, porId, res.scenes)
+    if not okI then return 'Não consegui montar a coleção “' .. Comum.COLECAO_INICIOS .. '”: ' .. erroI, false end
+    textoCenas = 'A primeira foto de cada cena está na coleção “' .. Comum.COLECAO_INICIOS ..
+      '”. Confira: tire as que sobram, ponha as que faltam e rode Analisar de novo.'
+  end
+
   local col, qtd = Cenas.montarColecao(catalog, porId, res.suggestedIds, soSelecionadas and fotos or nil)
   if not col then return 'Não consegui atualizar a coleção “' .. Comum.COLECAO_SUGERIDAS .. '”: ' .. tostring(qtd), false end
   local linhas = {}
@@ -53,6 +64,7 @@ function Passos.analisar(catalog, fotos, soSelecionadas)
   linhas[#linhas + 1] = string.format('%s, separadas por câmera. %s na coleção “%s”.',
     plural(#(res.scenes or {}), 'cena', 'cenas'),
     plural(qtd or 0, 'foto sugerida', 'fotos sugeridas'), Comum.COLECAO_SUGERIDAS)
+  if textoCenas then linhas[#linhas + 1] = textoCenas end
   if (res.unmeasured or 0) > 0 then
     linhas[#linhas + 1] = plural(res.unmeasured, 'foto ficou', 'fotos ficaram') ..
       ' sem medida (já editadas). Elas entram no Propagar pela prévia da câmera.'

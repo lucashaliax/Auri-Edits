@@ -16,6 +16,7 @@ local LrPrefs = import 'LrPrefs'
 
 local Engine = require 'Engine'
 local Comum = require 'Comum'
+local Cenas = require 'Cenas'
 
 local TITULO = 'Auri Edits'
 local COLECAO_REVISAO = Comum.COLECAO_REVISAO
@@ -61,6 +62,10 @@ local function confirmar(resumo)
         title = string.format('%s recebem a edição da âncora mais parecida. As %s azuis não são alteradas.',
           plural(resumo.alvos, 'foto', 'fotos'), plural(resumo.ancoras, 'âncora', 'âncoras')),
         width_in_chars = 52, height_in_lines = 2,
+      },
+      f:static_text {
+        title = resumo.cenas, text_color = resumo.cenasAlerta and import 'LrColor'(0.75, 0.2, 0.1) or nil,
+        width_in_chars = 52, height_in_lines = 3,
       },
       f:group_box {
         title = 'Câmeras',
@@ -114,7 +119,7 @@ function Propagacao.run(catalog, fotos)
   local progresso = LrProgressScope { title = 'Auri Edits: lendo o catálogo' }
   local lista, porId, n = Comum.coletar(catalog, fotos, { ajustes = true, balanco = true }, progresso)
   progresso:done()
-  local job = { version = 1, catalog = catalog:getPath(), photos = lista, options = {} }
+  local job = { version = 1, catalog = catalog:getPath(), photos = lista, options = {}, sceneStarts = Cenas.inicios(catalog) }
   local ancoras, alvos = n.ancoras, n.alvos
   local cameras, ordemCam = {}, {}
   for _, item in ipairs(lista) do
@@ -137,13 +142,28 @@ function Propagacao.run(catalog, fotos)
   local resumo = { alvos = alvos, ancoras = ancoras, cameras = {} }
   table.sort(ordemCam)
   for _, m in ipairs(ordemCam) do resumo.cameras[#resumo.cameras + 1] = cameras[m] end
+  local pasta = Comum.pastaTemporaria('auri-edits')
+  if job.sceneStarts then
+    local cenas, erroCenas = Comum.rodarMotor('scenes', job, pasta)
+    if not cenas then
+      LrDialogs.message('O motor não conseguiu ler as cenas.', tostring(erroCenas), 'critical')
+      return
+    end
+    local sem = cenas.scenesWithoutAnchor or 0
+    resumo.cenasAlerta = sem > 0
+    resumo.cenas = sem == 0 and 'Cada foto usa só as âncoras da própria cena. Todas as cenas têm âncora.'
+      or string.format('%s sem âncora. As fotos delas vão usar a âncora mais parecida de outra cena e entrar na coleção “%s”.',
+        plural(sem, 'cena está', 'cenas estão'), COLECAO_REVISAO)
+  else
+    resumo.cenasAlerta = true
+    resumo.cenas = 'Este projeto ainda não tem as cenas marcadas, então uma foto pode usar a âncora de outra cena. Para separar as cenas, cancele e rode Analisar.'
+  end
   local opcoes = confirmar(resumo)
   if not opcoes then return end
   job.options = { adjustExposure = opcoes.ajustarExposicao, applyCameraCalibration = opcoes.calibrarCameras,
     keepManualEdits = opcoes.manterCorrigidas }
 
   -- 2. Chama o motor.
-  local pasta = Comum.pastaTemporaria('auri-edits')
   progresso = LrProgressScope { title = 'Auri Edits: analisando ' .. plural(#job.photos, 'foto', 'fotos') }
   progresso:setIndeterminate()
   local resultado, erroMotor = Comum.rodarMotor('propagate', job, pasta)
@@ -249,6 +269,9 @@ function Propagacao.run(catalog, fotos)
   end
   if (st.otherCamera or 0) > 0 then
     linhas[#linhas + 1] = string.format('%s usaram âncora de outra câmera (balanço de branco compensado).', plural(st.otherCamera, 'foto', 'fotos'))
+  end
+  if (st.otherScene or 0) > 0 then
+    linhas[#linhas + 1] = plural(st.otherScene, 'foto de cena sem âncora usou a âncora de outra cena.', 'fotos de cenas sem âncora usaram a âncora de outra cena.')
   end
   if (st.blackAndWhiteAnchors or 0) > 0 then
     linhas[#linhas + 1] = string.format('%s em preto e branco não serviram de base para fotos coloridas.',

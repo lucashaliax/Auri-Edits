@@ -12,7 +12,8 @@ Documento para a próxima sessão do Claude que for trabalhar no plugin. Nada no
 ## Situação na v0.6.13 (22/12/2026)
 
 - **Corrigidos:** P5, P6 (pergunta toda vez), P7 (o plugin não usa mais rótulos; só a coleção Revisar), P8 (só o aviso), P10, P11, P12 (ignoradas em tudo).
-- **Abertos:** P1 a P4 (cenas; gabarito pronto, ver abaixo) e P9 (olhar a exposição faria um preset de importação impedir a medição).
+- **Abertos:** P9 (olhar a exposição faria um preset de importação impedir a medição).
+- **v0.7.0 (a testar no Lightroom):** P1 a P3 (o Propagar respeita as cenas da coleção "Início de cena"; avisa cenas sem âncora). P4: âncora de outra câmera na mesma cena ainda pode ter confiança alta. A força da compensação de exposição não mudou.
 - **Confirmado pelo usuário:** cena = mesmo lugar e mesma luz.
 - Catálogo de teste novo: `/Volumes/TARS 1TB/Test Catalog` (519 fotos, EOS R).
 
@@ -28,6 +29,8 @@ Documento para a próxima sessão do Claude que for trabalhar no plugin. Nada no
 
 - Os parâmetros foram escolhidos neste mesmo projeto; escolhendo em metade das fotos e medindo na outra, a fusão acha 13 de 19 em cada metade. A meta de 90% **não** foi atingida com folga.
 - Fotos com edição de outra cena no motor 0.6.13: 109 de 500 com as 18 âncoras sugeridas (39 com confiança alta); 73 de 479 com uma âncora por cena (24 com alta). Só pôr mais âncoras não resolve: o Propagar precisa respeitar a cena.
+
+**Na v0.7.0 (motor real):** divisão automática acha 30 dos 38 cortes com 46 feitos. Com as marcas do usuário e as 23 sugeridas editadas: 0 fotos de outra cena com confiança alta; 45 de 496 vêm de outra cena (19 cenas pequenas sem âncora) e vão para Revisar. Projeto grande sem marcas: 0 de 4.634 diferentes da v0.6.13; divisão automática de 161 para 275 cenas e de 35 para 100 sugestões.
 
 ## 1. Problemas confirmados no código
 

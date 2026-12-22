@@ -1,4 +1,4 @@
-# Auri Edits (v0.6.13)
+# Auri Edits (v0.7.0)
 
 Plugin do Lightroom Classic. Tudo fica dentro do Lightroom: analisar, sugerir âncoras,
 propagar, câmeras, ajustes do motor e histórico. O motor (`auri-engine`) vai dentro do
@@ -24,7 +24,7 @@ O plugin fica em `Lightroom Plugins/Auri Edits/`, igual ao Snapshotter:
 
 Para atualizar: feche o Lightroom (Cmd+Q), substitua só `Auri Edits/AuriEdits.lrplugin`
 pelo de `Compilado` e abra o Lightroom. Em Arquivo > Gerenciador de plug-ins > Auri Edits,
-a linha "Motor" deve mostrar 0.6.13.
+a linha "Motor" deve mostrar 0.7.0.
 
 ## 3. Menu (Biblioteca > Extras de plug-in, ou Arquivo > Extras de plug-in)
 
@@ -38,6 +38,19 @@ a linha "Motor" deve mostrar 0.6.13.
 As fotos rejeitadas (bandeira preta) ficam de fora de tudo. O plugin não mexe em rótulos de
 cor: as fotos para revisar entram e saem sozinhas da coleção "Auri Edits · Revisar" a cada
 propagação. A janela do Propagar pergunta se mantém as fotos que você corrigiu à mão.
+
+### Cenas
+
+Cena = mesmo lugar e mesma luz, em sequência. Cada foto só usa âncoras da própria cena.
+
+- O primeiro **Analisar** do projeto põe a primeira foto de cada cena na coleção "Início de cena".
+- Corrija a coleção: tire as que sobram, ponha as que faltam e rode Analisar de novo (é rápido,
+  não mede outra vez). Se o projeto já tem fotos nela, o plugin não muda a coleção.
+- Para o plugin dividir do zero, tire as fotos do projeto dessa coleção e rode Analisar.
+- Com duas câmeras, marque a primeira foto da cena em cada uma. Câmera sem nenhuma marca segue
+  o horário das marcas das outras.
+- Cena sem âncora: o Propagar avisa antes, usa a âncora mais parecida de outra cena e manda as
+  fotos para "Revisar".
 
 ## 4. A janela
 
@@ -55,9 +68,9 @@ propagação. A janela do Propagar pergunta se mantém as fotos que você corrig
 
 ## 5. Como a propagação decide
 
-- Cada foto copia a âncora mais parecida de qualquer câmera (a da mesma câmera tem uma
+- Cada foto copia a âncora mais parecida da mesma cena, de qualquer câmera (a da mesma câmera tem uma
   pequena preferência).
-- Mesma câmera: balanço de branco igual ao da âncora.
+- Mesma câmera e mesma cena: balanço de branco igual ao da âncora.
 - Outra câmera: a correção de balanço de branco da âncora vai relativa ao As Shot de cada
   câmera (R8 no As Shot ≈ R no As Shot).
 - Painel Calibração da câmera em todas as fotos dela. Temperatura e tint nunca são

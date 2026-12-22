@@ -21,5 +21,5 @@ return {
     { title = 'Propagar…', file = 'Propagar.lua' },
   },
 
-  VERSION = { major = 0, minor = 6, revision = 13 },
+  VERSION = { major = 0, minor = 7, revision = 0 },
 }
