@@ -1,46 +1,64 @@
 --[[
-Janela.lua: as peças da janela do Auri Edits (estilo do Select), feitas com o que o Lightroom desenha:
-imagens prontas (img/, geradas por plugin/desenhos.swift), textos por cima e mostrar/esconder.
+Janela.lua: as peças da janela do Auri Edits (visual analógico do Select), feitas com o que o Lightroom desenha:
+imagens prontas (img/, geradas por plugin/desenhos/gerar.sh), textos por cima e mostrar/esconder.
+
+O que é fixo (títulos, etiquetas, botões, bilhetes) já vem pintado nas imagens. Aqui entram só o que muda e as
+áreas de clique. As posições são em pontos, a partir do canto da janela; plugin/desenhos/.gerado/medidas.txt
+mostra onde cada texto fica no desenho (somar 94 na altura: é o tamanho da faixa do topo).
 
 Regras do Lightroom no Mac que estas peças seguem:
-- numa pilha (place = 'overlapping') o último item fica por cima; por isso a área de clique é a última;
+- numa pilha (place = 'overlapping') o último item fica por cima; por isso as áreas de clique são as últimas;
 - "visible" só funciona em molduras (f:view), não em linhas e colunas;
-- peças lado a lado nunca se sobrepõem, senão a de cima rouba o clique da de baixo.
-Medidas em pontos.
+- áreas de clique nunca se sobrepõem, senão a de cima rouba o clique da de baixo;
+- não dá para girar texto nem mudar o desenho ao passar o mouse.
 ]]
 local LrView = import 'LrView'
 local LrColor = import 'LrColor'
-local LrFileUtils = import 'LrFileUtils'
 local LrPathUtils = import 'LrPathUtils'
+local LrTasks = import 'LrTasks'
+
+local Engine = require 'Engine'
 
 local Janela = {}
 
 local f = LrView.osFactory()
 local bind = LrView.bind
 
-Janela.LARG, Janela.ALT = 372, 676 -- tamanho da imagem de fundo
-local UTIL = 340                   -- largura útil (16 de margem de cada lado)
-Janela.UTIL = UTIL
+local LARG, ALT, TOPO = 372, 676, 94 -- a janela e a faixa do topo (nome do projeto e abas)
+local X, UTIL = 34, 304              -- começo e largura do conteúdo da ficha
+Janela.LARG, Janela.ALT, Janela.X, Janela.UTIL = LARG, ALT, X, UTIL
 
 local function cor(hex)
   return LrColor(tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255)
 end
-Janela.FUNDO = cor '3a3a39'
-local CLARO, CINZA, ESCURO, VERDE = cor 'f4f2ed', cor 'c6c4be', cor '222221', cor '6cc070'
+local TEMAS = {
+  claro = { fundo = cor 'ECE8DF', texto = cor '2B2925', cinza = cor '5F594E' },
+  escuro = { fundo = cor '1B1916', texto = cor 'ECE5D5', cinza = cor 'A69E8C' },
+}
+local PAPEL = cor '2B2925' -- texto sobre a etiqueta do projeto, que é clara nos dois temas
 
--- A Jost é a fonte do Select. Mac sem ela usa a do sistema.
-local temJost = LrFileUtils.exists(LrPathUtils.child(LrPathUtils.getStandardFilePath('home'), 'Library/Fonts/Jost-500.ttf')) == 'file'
-local function fonte(tamanho, media)
-  if temJost then return { name = media and 'Jost-Medium' or 'Jost-Regular', size = tamanho } end
-  return media and '<system/bold>' or '<system>'
+local tema, temFontes = 'claro', false
+
+-- Escolhe o tema do Mac e empresta as fontes ao Lightroom. Chamar dentro de uma tarefa, antes de montar.
+-- A janela fica com o tema de quando foi aberta.
+function Janela.preparar()
+  local escuro = LrTasks.execute('/usr/bin/defaults read -g AppleInterfaceStyle 2>/dev/null | /usr/bin/grep -q Dark') == 0
+  tema = escuro and 'escuro' or 'claro'
+  -- As fontes valem até o fim da sessão do Mac e não são instaladas. Sem elas, vai a fonte do sistema.
+  temFontes = Engine.run({ 'fontes', LrPathUtils.child(_PLUGIN.path, 'fontes') },
+    LrPathUtils.child(LrPathUtils.getStandardFilePath('temp'), 'auri-edits-fontes.txt'))
+  Janela.FUNDO = TEMAS[tema].fundo
+  Janela.zonas = {}
 end
 
-function Janela.arquivo(nome) return _PLUGIN:resourceId('img/' .. nome .. '.png') end
+-- Imagem do tema atual; comum = as que valem para os dois (réguas).
+function Janela.arquivo(nome, comum)
+  return _PLUGIN:resourceId('img/' .. (comum and '' or tema .. '/') .. nome .. '.png')
+end
 
-local function img(nome, larg, alt, extra)
-  local t = { value = type(nome) == 'string' and Janela.arquivo(nome) or nome, width = larg, height = alt }
-  for k, v in pairs(extra or {}) do t[k] = v end
-  return f:picture(t)
+local function fonte(tam, peso)
+  if temFontes then return { name = peso == 'Mono' and 'SpaceMono-Regular' or 'Outfit-' .. (peso or 'Regular'), size = tam } end
+  return (peso == 'Bold' or peso == 'ExtraBold') and '<system/bold>' or '<system>'
 end
 
 local function pilha(larg, alt, itens)
@@ -48,194 +66,144 @@ local function pilha(larg, alt, itens)
   return f:view(itens)
 end
 
--- Põe uma peça a x, y do canto de uma pilha.
+-- Põe uma peça a x, y do canto da janela.
 local function em(x, y, peca) return f:view { margin = 0, margin_left = x, margin_top = y, spacing = 0, peca } end
 
--- Mostra a peça só quando teste(valor da chave) for verdadeiro.
-local function quando(chave, teste, larg, alt, peca)
+-- Mostra as peças só quando teste(valor da chave) for verdadeiro.
+local function quando(chave, teste, ...)
   return f:view { visible = bind { key = chave, transform = function(v) return teste(v) and true or false end },
-    width = larg, height = alt, margin = 0, spacing = 0, peca }
+    width = LARG, height = ALT, margin = 0, spacing = 0, pilha(LARG, ALT, { ... }) }
 end
 Janela.quando = quando
 
--- t: texto ou bind. o: { tam, media, cor, linhas, centro }
-local function texto(t, larg, o)
+-- Imagem: nome do arquivo (sem .png) ou bind de um caminho.
+function Janela.img(x, y, larg, alt, nome)
+  return em(x, y, f:picture { value = type(nome) == 'string' and Janela.arquivo(nome) or nome, width = larg, height = alt })
+end
+local img = Janela.img
+
+-- t: texto ou bind. o: { tam, peso, cinza, cor, linhas, lado, corta }
+function Janela.texto(x, y, larg, t, o)
   o = o or {}
-  return f:static_text { title = t, width = larg, height_in_lines = o.linhas or 1, font = fonte(o.tam or 15, o.media),
-    text_color = o.cor or CLARO, alignment = o.centro and 'center' or 'left' }
+  return em(x, y, f:static_text { title = t, width = larg, height_in_lines = o.linhas or 1, font = fonte(o.tam or 14, o.peso),
+    text_color = o.cor or (o.cinza and TEMAS[tema].cinza) or TEMAS[tema].texto, alignment = o.lado or 'left',
+    truncation = o.corta })
 end
+local texto = Janela.texto
 
--- Área de clique transparente: um texto vazio, a única peça em que o Lightroom promete o clique.
-local function clique(larg, alt, acao, dica)
-  return f:static_text { title = ' ', width = larg, height = alt, mouse_down = acao, tooltip = dica }
-end
+-- Peças de tela -------------------------------------------------------------------
 
--- Empilha { altura, peça } de cima para baixo, com 16 de margem; número = espaço vazio.
--- Com alt, o rodapé (última lista) fica encostado embaixo.
-function Janela.coluna(itens, alt, rodape)
-  local col, total = { spacing = 0, margin = 0 }, 0
-  local function por(lista)
-    for _, it in ipairs(lista) do
-      if type(it) == 'number' then
-        col[#col + 1] = f:spacer { width = Janela.LARG, height = it }
-        total = total + it
-      else
-        col[#col + 1] = f:row { spacing = 0, f:spacer { width = 16, height = it[1] },
-          f:view { width = UTIL, height = it[1], margin = 0, spacing = 0, it[2] } }
-        total = total + it[1]
-      end
+-- Opções do trilho: a imagem da escolhida aparece embaixo do nome. n = quantas; y = começo do trilho.
+local OPCAO = { [2] = 149, [3] = 99, [4] = 74 }
+local function inicio(n, i) return X + math.floor((UTIL - n * OPCAO[n]) / 2) + (i - 1) * OPCAO[n] end
+-- nomes: texto, ou { texto, bind da quantidade } nas de duas opções.
+function Janela.seletor(chave, y, nomes)
+  local n, itens = #nomes, {}
+  for i in ipairs(nomes) do
+    itens[#itens + 1] = quando(chave, function(v) return v == i end, img(inicio(n, i) - 2, y + 1, OPCAO[n] + 4, 37, 'opcao' .. n))
+  end
+  for i, nome in ipairs(nomes) do
+    if type(nome) == 'table' then
+      itens[#itens + 1] = texto(inicio(n, i), y + 10, 107, nome[1], { peso = 'Medium', lado = 'right' })
+      itens[#itens + 1] = texto(inicio(n, i) + 109, y + 10, 38, nome[2], { tam = 12, peso = 'Mono', cinza = true })
+    else
+      itens[#itens + 1] = texto(inicio(n, i), y + 10, OPCAO[n], nome, { peso = 'Medium', lado = 'center' })
     end
   end
-  por(itens)
-  if rodape then
-    local altura = 0
-    for _, it in ipairs(rodape) do altura = altura + (type(it) == 'number' and it or it[1]) end
-    por { math.max(0, alt - total - altura) }
-    por(rodape)
+  return pilha(LARG, ALT, itens)
+end
+function Janela.zonasSeletor(p, chave, y, nomes)
+  local z = {}
+  for i, nome in ipairs(nomes) do
+    z[i] = { inicio(#nomes, i), y + 3, OPCAO[#nomes], 32, type(nome) == 'table' and nome[1] or nome, function() p[chave] = i end }
   end
-  Janela.sobra = alt and alt - total or nil -- negativo = a tela não coube (o teste confere)
+  return unpack(z)
+end
+
+function Janela.nota(y, t) return texto(X, y, UTIL, t, { tam = 13, cinza = true }) end
+
+-- O quadradinho vazio já está pintado; a imagem é ele marcado. y = começo da linha.
+function Janela.marcado(chave, y) return quando(chave, function(v) return v end, img(X, y + 8, 18, 18, 'marcado')) end
+
+-- Número grande e, logo depois dele, um texto menor. O Lightroom não encosta um texto no outro sozinho,
+-- então há uma versão para cada quantidade de algarismos.
+function Janela.numero(chave, resto, x, y, tam, o)
+  local itens = {}
+  for n = 1, 4 do
+    itens[n] = quando(chave, function(v) return #(v or '') == n end,
+      texto(x, y, math.ceil(n * tam * 0.62) + 6, bind(chave), { tam = tam, peso = 'ExtraBold' }),
+      texto(x + math.ceil(n * tam * 0.575) + o.vao, y + o.desce, UTIL - n * tam * 0.6, bind(resto), { tam = o.tam, peso = 'Bold' }))
+  end
+  return pilha(LARG, ALT, itens)
+end
+
+-- A parte cheia da régua de progresso (a régua está pintada no fundo).
+function Janela.regua(y, chave) return em(X, y, f:picture { value = chave, width = UTIL, height = 6 }) end
+
+-- Adesivos azuis nos 12 cromos da aba Editar: quantos a chave disser.
+local ADESIVOS = { { 67, 114 }, { 120, 115 }, { 173, 116 }, { 224, 115 }, { 276, 115 }, { 328, 115 },
+  { 68, 168 }, { 119, 167 }, { 173, 169 }, { 224, 168 }, { 276, 168 }, { 328, 168 } }
+Janela.CROMOS = #ADESIVOS
+function Janela.adesivos(chave)
+  local itens = {}
+  for i, p in ipairs(ADESIVOS) do
+    itens[i] = quando(chave, function(v) return (v or 0) >= i end, img(p[1], p[2], 9, 9, 'adesivo'))
+  end
+  return pilha(LARG, ALT, itens)
+end
+
+-- Áreas de clique -------------------------------------------------------------------
+
+-- lista de { x, y, largura, altura, nome, ação, dica }, de cima para baixo, sem se sobrepor. ini/fim: a faixa que ocupam.
+local function cliques(onde, ini, fim, lista)
+  local col, y = { spacing = 0, margin = 0 }, ini
+  local i = 1
+  while i <= #lista do
+    local linha, x, topo, alt = { spacing = 0, margin = 0 }, 0, lista[i][2], lista[i][4]
+    if topo < y then error('áreas de clique sobrepostas: ' .. lista[i][5]) end
+    if topo > y then col[#col + 1] = f:spacer { width = LARG, height = topo - y } end
+    while lista[i] and lista[i][2] == topo do
+      local z = lista[i]
+      if z[1] < x or z[4] ~= alt then error('áreas de clique desalinhadas: ' .. z[5]) end
+      if z[1] > x then linha[#linha + 1] = f:spacer { width = z[1] - x, height = alt } end
+      -- Um texto vazio é a única peça em que o Lightroom promete o clique.
+      linha[#linha + 1] = f:static_text { title = ' ', width = z[3], height = alt, mouse_down = z[6], tooltip = z[7] }
+      Janela.zonas[#Janela.zonas + 1] = { onde = onde, nome = z[5], acao = z[6] } -- para o simulador achar os botões
+      x, i = z[1] + z[3], i + 1
+    end
+    col[#col + 1] = f:row(linha)
+    y = topo + alt
+  end
+  if y < fim then col[#col + 1] = f:spacer { width = LARG, height = fim - y } end
   return f:column(col)
 end
 
--- Peças -------------------------------------------------------------------------
--- Cada uma devolve { altura, peça }, para a coluna.
+-- Os botões do rodapé: um (y = 617) ou dois (569 e 619).
+function Janela.botao(y, nome, acao) return { 18, y, 336, 42, nome, acao } end
+-- Linha clicável da ficha.
+function Janela.linha(y, nome, acao) return { X, y, UTIL, 34, nome, acao } end
 
-function Janela.titulo(t) return { 34, texto(t, UTIL, { tam = 23, media = true }) } end
+-- A janela inteira ------------------------------------------------------------------
 
-function Janela.paragrafo(t, linhas, tam)
-  return { (tam == 14 and 20 or 22) * linhas, texto(t, UTIL, { cor = CINZA, linhas = linhas, tam = tam }) }
-end
-
-function Janela.pergunta(icone, t)
-  return { 24, pilha(UTIL, 24, { img(icone .. '-claro', 20, 20), em(29, 0, texto(t, UTIL - 29, { tam = 16, media = true })) }) }
-end
-
-function Janela.contagem(t) return { 24, texto(t, UTIL, { tam = 16, media = true }) } end
-
--- Seletor de 2 a 4 opções; p[chave] guarda o número da escolhida. opcoes: textos ou binds.
-function Janela.seletor(p, chave, opcoes)
-  local n = #opcoes
-  local larg = ({ [2] = 166, [3] = 110, [4] = 83 })[n]
-  local linha = { spacing = 0, margin = 0 }
-  for i, t in ipairs(opcoes) do
-    linha[#linha + 1] = pilha(larg, 36, {
-      quando(chave, function(v) return v == i end, larg, 36, img('opcao' .. n, larg, 36)),
-      em(0, 7, texto(t, larg, { centro = true })),
-      clique(larg, 36, function() p[chave] = i end),
-    })
+-- p.topo e p.corpo guardam as imagens de fundo; p.tela, a tela visível. telas[nome] = { textos = {...}, cliques = {...} }.
+function Janela.montar(p, passos, ir, ajustes, telas)
+  local textos, zonas = {}, {}
+  for nome, t in pairs(telas) do
+    local function visivel(v) return v == nome end
+    textos[#textos + 1] = quando('tela', visivel, unpack(t.textos))
+    zonas[#zonas + 1] = f:view { visible = bind { key = 'tela', transform = visivel }, width = LARG, height = ALT - TOPO,
+      margin = 0, spacing = 0, cliques(nome, TOPO, ALT, t.cliques) }
   end
-  return { 44, pilha(UTIL, 44, { img('seletor', UTIL, 44), em(4, 4, f:row(linha)) }) }
-end
-
--- Botão principal (claro) ou secundário (cinza, sem ícone).
-function Janela.botao(icone, t, acao)
-  local itens = { img(icone and 'botao' or 'botao2', UTIL, 42) }
-  if icone then
-    -- largura do texto estimada para centralizar ícone e texto juntos
-    local letras = select(2, t:gsub('[^\128-\191]', ''))
-    local bloco = 29 + letras * 8
-    local x = math.floor((UTIL - bloco) / 2)
-    itens[2] = em(x, 11, img(icone .. '-escuro', 20, 20))
-    itens[3] = em(x + 29, 9, texto(t, UTIL - x - 29, { tam = 16, media = true, cor = ESCURO }))
-  else
-    itens[2] = em(0, 9, texto(t, UTIL, { tam = 16, centro = true }))
-  end
-  itens[#itens + 1] = clique(UTIL, 42, acao)
-  return { 42, pilha(UTIL, 42, itens) }
-end
-
--- Caixa com ícone, título e duas linhas. icone: nome, ou { chave = 'x', a = 'img1', b = 'img2' } (troca pela chave).
-function Janela.caixa(icone, t, detalhe)
-  local itens = { img('caixa', UTIL, 90) }
-  if type(icone) == 'string' then
-    itens[2] = em(14, 14, img(icone, 20, 20))
-  else
-    for valor, nome in pairs(icone.imagens) do
-      itens[#itens + 1] = em(14, 14, quando(icone.chave, function(v) return v == valor end, 20, 20, img(nome, 20, 20)))
-    end
-  end
-  itens[#itens + 1] = em(46, 12, texto(t, UTIL - 58, { media = true }))
-  itens[#itens + 1] = em(46, 34, texto(detalhe, UTIL - 58, { cor = CINZA, linhas = 2 }))
-  return { 90, pilha(UTIL, 90, itens) }
-end
-
-function Janela.numeros(a, rotuloA, b, rotuloB)
-  local function um(v, r)
-    return pilha(165, 84, { img('numero', 165, 84), em(14, 6, texto(v, 140, { tam = 34, media = true })),
-      em(14, 52, texto(r, 140, { cor = CINZA })) })
-  end
-  return { 84, f:row { spacing = 0, um(a, rotuloA), f:spacer { width = 10, height = 84 }, um(b, rotuloB) } }
-end
-
--- Linha clicável com ícone e, à direita, um valor e a seta.
-function Janela.linha(icone, t, acao, valor)
-  return { 32, pilha(UTIL, 32, {
-    em(10, 6, img(icone .. '-cinza', 20, 20)),
-    em(41, 5, texto(t, 220)),
-    em(UTIL - 90, 5, f:static_text { title = valor or ' ', width = 52, font = fonte(15), text_color = CINZA, alignment = 'right' }),
-    em(UTIL - 30, 6, img('right-cinza', 20, 20)),
-    clique(UTIL, 32, acao),
+  local topo = { { 326, 9, 34, 33, 'Preferências', ajustes, 'Preferências' } }
+  for i, nome in ipairs(passos) do topo[#topo + 1] = { 8 + (i - 1) * 86, 52, 86, 41, nome, function() ir(i) end } end
+  return f:view { bind_to_object = p, margin = 0, spacing = 0, pilha(LARG, ALT, {
+    em(0, 0, f:picture { value = bind 'topo', width = LARG, height = TOPO }),
+    em(0, TOPO, f:picture { value = bind 'corpo', width = LARG, height = ALT - TOPO }),
+    texto(26, 14, 190, bind 'projeto', { tam = 17, peso = 'Bold', cor = PAPEL, corta = 'middle' }),
+    texto(222, 16, 94, bind 'fotos', { tam = 12, peso = 'Mono', cinza = true, lado = 'right' }),
+    pilha(LARG, ALT, textos),
+    f:column { spacing = 0, margin = 0, cliques('topo', 0, TOPO, topo), pilha(LARG, ALT - TOPO, zonas) },
   }) }
 end
-
--- Caixa de marcar; p[chave] = true/false.
-function Janela.marca(p, chave, t)
-  return { 34, pilha(UTIL, 34, {
-    em(0, 8, quando(chave, function(v) return not v end, 18, 18, img('marca0', 18, 18))),
-    em(0, 8, quando(chave, function(v) return v end, 18, 18, img('marca1', 18, 18))),
-    em(29, 6, texto(t, UTIL - 29)),
-    clique(UTIL, 34, function() p[chave] = not p[chave] end),
-  }) }
-end
-
-function Janela.risco() return { 1, img('linha', UTIL, 1) } end
-
-function Janela.barra(chave) return { 8, img(bind(chave), UTIL, 8) } end
-
--- Os quatro passos. p.passo = passo atual; os anteriores ficam verdes com um certo.
-function Janela.passos(nomes, ir)
-  local linha = { spacing = 0, margin = 0 }
-  for i, n in ipairs(nomes) do
-    local function estado(teste, icone, c, fundo)
-      local itens = { em(32, 5, img(icone, 20, 20)), em(0, 27, texto(n.nome, 85, { tam = 14, centro = true, cor = c })) }
-      if fundo then table.insert(itens, 1, img('passo', 85, 54)) end
-      return quando('passo', teste, 85, 54, pilha(85, 54, itens))
-    end
-    linha[#linha + 1] = pilha(85, 54, {
-      estado(function(v) return v == i end, n.icone .. '-claro', CLARO, true),
-      estado(function(v) return v > i end, 'ok-verde', VERDE),
-      estado(function(v) return v < i end, n.icone .. '-cinza', CINZA),
-      clique(85, 54, function() ir(i) end),
-    })
-  end
-  return f:row { spacing = 0, f:spacer { width = 12, height = 62 }, pilha(348, 62, { img('passos', 348, 62), em(4, 4, f:row(linha)) }) }
-end
-
--- Nome do projeto, quantas fotos e o botão das Preferências.
-function Janela.cabecalho(projeto, fotos, chave, ehPref, abrir)
-  return f:row { spacing = 0, f:spacer { width = 16, height = 50 },
-    pilha(UTIL, 50, {
-      em(0, 12, f:static_text { title = projeto, width = 170, font = fonte(17, true), text_color = CLARO, truncation = 'middle' }),
-      em(176, 13, f:static_text { title = fotos, width = 116, font = fonte(15), text_color = CINZA, alignment = 'right' }),
-      em(302, 6, pilha(38, 38, {
-        quando(chave, ehPref, 38, 38, img('ajustes', 38, 38)),
-        em(9, 9, img('gear-claro', 20, 20)),
-        clique(38, 38, abrir, 'Preferências'),
-      })),
-    }) }
-end
-
--- Junta tudo: fundo, cabeçalho, passos e as telas (uma visível por vez, pela chave p.tela).
-function Janela.montar(p, cabecalho, passos, telas)
-  local lista = {}
-  for nome, tela in pairs(telas) do
-    lista[#lista + 1] = quando('tela', function(v) return v == nome end, Janela.LARG, Janela.ALT_TELA, tela)
-  end
-  return f:view { bind_to_object = p, margin = 0, spacing = 0, pilha(Janela.LARG, Janela.ALT, {
-    img('fundo', Janela.LARG, Janela.ALT),
-    f:column { spacing = 0, margin = 0, cabecalho, passos, pilha(Janela.LARG, Janela.ALT_TELA, lista) },
-  }) }
-end
-Janela.ALT_TELA = Janela.ALT - 50 - 62
 
 return Janela

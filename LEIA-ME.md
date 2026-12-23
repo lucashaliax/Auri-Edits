@@ -1,4 +1,4 @@
-# Auri Edits (v1.0.1)
+# Auri Edits (v1.1.0)
 
 Plugin do Lightroom Classic. Tudo fica dentro do Lightroom: preparar, editar,
 propagar, conferir, câmeras e histórico. O motor (`auri-engine`) vai dentro do
@@ -24,7 +24,7 @@ O plugin fica em `Lightroom Plugins/Auri Edits/`, igual ao Snapshotter:
 
 Para atualizar: feche o Lightroom (Cmd+Q), substitua só `Auri Edits/AuriEdits.lrplugin`
 pelo de `Compilado` e abra o Lightroom. Em Arquivo > Gerenciador de plug-ins > Auri Edits,
-a linha "Motor" deve mostrar 1.0.1.
+a linha "Motor" deve mostrar 1.1.0.
 
 ## 3. Menu (Biblioteca > Extras de plug-in, ou Arquivo > Extras de plug-in)
 
@@ -55,7 +55,7 @@ Cena = mesmo lugar e mesma luz, em sequência. Cada foto só usa fotos-guia da p
 ## 4. A janela
 
 Fica aberta ao lado do Lightroom. O projeto é a pasta da foto selecionada; ao selecionar uma foto
-de outra pasta, a janela troca de projeto.
+de outra pasta, a janela troca de projeto. Ela abre clara ou escura conforme o tema do Mac naquele momento.
 
 1. **Preparar**: antes de editar. Mede a luz das fotos, separa as cenas e escolhe quais você edita.
 2. **Editar**: abre a coleção das escolhidas na Revelação e conta as marcadas de azul (tecla 9).

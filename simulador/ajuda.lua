@@ -15,15 +15,14 @@ local function P() return JAN.t.contents.bind_to_object end
 function p() return P() end
 local function visivel(n) return n.visible==nil or valor(n.visible,P())==true end
 local function textos(n,out) if not visivel(n) then return out end
-  if n.title and n.tipo=='static_text' and not n.mouse_down then out[#out+1]=tostring(valor(n.title,P())) end
+  if n.title and n.tipo=='static_text' and not n.mouse_down and valor(n.title,P())~=' ' then out[#out+1]=tostring(valor(n.title,P())) end
   for i=1,#n do textos(n[i],out) end; return out end
 function tela() return table.concat(textos(JAN.t.contents,{}),' ¦ ') end
--- a pilha mais funda que contem o texto e uma area de clique
-local function achar(n,t) if not visivel(n) then return nil end
-  for i=#n,1,-1 do local r=achar(n[i],t); if r then return r end end
-  local c; for i=1,#n do if n[i].mouse_down and visivel(n[i]) then c=n[i] end end
-  if c then for _,x in ipairs(textos(n,{})) do if x:find(t,1,true)==1 then return c end end; if c.tooltip==t then return c end end end
-function tocar(t,seg) local c=achar(JAN.t.contents,t); assert(c,'nao achei o botao: '..t..' em '..tela()); print('> toca '..t); c.mouse_down(c); passar(seg or 1) end
+-- os botões da tela atual e do topo, pela lista de áreas de clique da Janela
+local function achar(t)
+  local z=require('Janela').zonas
+  for volta=1,2 do for _,b in ipairs(z) do if (b.onde=='topo' or b.onde==p().tela) and (b.nome==t or volta==2 and b.nome:find(t,1,true)==1) then return b end end end end
+function tocar(t,seg) local b=achar(t); assert(b,'nao achei o botao: '..t..' em '..tela()); print('> toca '..t); b.acao(); passar(seg or 1) end
 function espera(max) local a=0; while p().tela=='andamento' and a<max do passar(0.5); a=a+0.5 end end
 function colecaoDe(n) local r=0; for _,c in ipairs(COLS) do if c.nome==n then r=#c:getPhotos() end end; return r end
 function confere(c,m) if not c then print('FALHOU: '..m); FALHAS=(rawget(_G,'FALHAS') or 0)+1 else print('ok: '..m) end end
@@ -33,13 +32,13 @@ local function html(n) if not visivel(n) then return '' end
   local st='box-sizing:border-box;flex:none;'; if n.width then st=st..'width:'..n.width..'px;' end; if n.height then st=st..'height:'..n.height..'px;' end
   local x=''
   if n.tipo=='picture' then return '<img style="'..st..'display:block" src="Auri Edits/AuriEdits.lrplugin/'..valor(n.value,P()):gsub('%.png','@2x.png')..'">' end
-  if n.tipo=='static_text' then local f=n.font or {}; if type(f)=='string' then f={size=13} end; local lh=math.floor((f.size or 13)*1.445+.5)
+  if n.tipo=='static_text' then local f=n.font or {}; if type(f)=='string' then f={size=13} end; local lh=math.floor((f.size or 13)*(f.name=='SpaceMono-Regular' and 1.481 or 1.26)+.5)
     if not n.height then st=st..'height:'..lh*(n.height_in_lines or 1)..'px;' end
-    return '<div class=t style="'..st..'font-size:'..(f.size or 13)..'px;line-height:'..lh..'px;font-weight:'..(f.name=='Jost-Medium' and 500 or 400)..';color:'..(hex(n.text_color) or '#000')..';text-align:'..(n.alignment or 'left')..'">'..tostring(valor(n.title,P()))..'</div>' end
+    return '<div class=t style="'..st..'font-size:'..(f.size or 13)..'px;line-height:'..lh..'px;font-weight:'..(({Medium=500,Bold=700,ExtraBold=800})[(f.name or ''):match('%-(%w+)$') or ''] or 400)..(f.name=='SpaceMono-Regular' and ';font-family:M' or '')..';color:'..(hex(n.text_color) or '#000')..';text-align:'..(n.alignment or 'left')..'">'..tostring(valor(n.title,P()))..'</div>' end
   if n.margin_left then st=st..'padding-left:'..n.margin_left..'px;' end; if n.margin_top then st=st..'padding-top:'..n.margin_top..'px;' end
-  for i=1,#n do local h=html(n[i]); if n.place=='overlapping' and h~='' then h='<div style="grid-area:1/1;pointer-events:none">'..h..'</div>' end; x=x..h end
+  for i=1,#n do local h=html(n[i]); if n.place=='overlapping' and h~='' then h='<div style="grid-area:1/1;pointer-events:none;'..(n.width and 'max-width:'..n.width..'px' or '')..'">'..h..'</div>' end; x=x..h end
   local d=n.place=='overlapping' and 'display:grid;grid-template-columns:100%;justify-items:start;align-items:start;' or n.tipo=='row' and 'display:flex;flex-direction:row;' or 'display:flex;flex-direction:column;'
   return '<div style="'..st..d..'">'..x..'</div>' end
 FOTOSHTML={}
 function retrato(nome) FOTOSHTML[#FOTOSHTML+1]='<div style="display:inline-block;margin:10px;vertical-align:top"><div style="color:#111;font:12px sans-serif">'..nome..'</div><div style="width:372px;height:676px;overflow:visible;outline:1px solid red">'..html(JAN.t.contents)..'</div></div>' end
-function gravarHtml(n) local f=io.open(S..'/'..n..'.html','w'); f:write('<meta charset=utf8><style>@font-face{font-family:J;src:url(Jost.ttf);font-weight:100 900}body{background:#ddd;margin:0;font-family:J}.t{overflow:hidden;white-space:pre-wrap}</style>'..table.concat(FOTOSHTML)); f:close() end
+function gravarHtml(n) local f=io.open(S..'/'..n..'.html','w'); f:write('<meta charset=utf8><style>@font-face{font-family:J;src:url("Auri Edits/AuriEdits.lrplugin/fontes/Outfit.ttf");font-weight:100 900}@font-face{font-family:M;src:url("Auri Edits/AuriEdits.lrplugin/fontes/SpaceMono-Regular.ttf")}body{background:#ddd;margin:0;font-family:J}.t{overflow:hidden;white-space:pre-wrap}</style>'..table.concat(FOTOSHTML)); f:close() end

@@ -6,6 +6,7 @@ compilacao.log
 app/.build/
 .DS_Store
 testes/
+plugin/desenhos/.gerado/
 # simulador: só os scripts; o que ele gera não entra
 simulador/*
 !simulador/*.lua

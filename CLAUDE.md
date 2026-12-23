@@ -7,11 +7,11 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 ## Estrutura
 
 - `engine/`: pacote Swift `AuriCore` + CLI `auri-engine`. O plugin chama o motor com arquivos JSON
-  (`--job` / `--out`). Comandos: `features`, `scenes`, `propagate`, `config`, `library`, ...
+  (`--job` / `--out`). Comandos: `analyze`, `scenes`, `propagate`, `config`, `fontes`.
 - `plugin/AuriEdits.lrplugin/`: o plugin. Menu: **Auri Edits…** (janela flutuante com os passos Preparar,
   Editar, Propagar, Conferir e as Preferências), **Preparar fotos**, **Preparar selecionadas**, **Propagar…**.
   `Painel.lua` = telas; `Janela.lua` = peças do desenho (ler as regras no topo); `Extras.lua` = caixas de câmeras,
-  histórico e cache; `img/` é gerada por `swift plugin/desenhos.swift plugin/AuriEdits.lrplugin/img`.
+  histórico e cache; `img/` é gerada por `plugin/desenhos/gerar.sh` (o desenho está em `telas.py`); `fontes/` = Outfit e Space Mono.
 - `Compilar Auri Edits.command`: compila o motor e monta `Compilado/AuriEdits.lrplugin`.
 - `testes/` (fora do Git, só neste Mac): projeto teste, bases de regressão, XMPs das âncoras,
   exemplos de calibração e o contexto antigo (`CONTEXTO-AURI-EDITS.md`, v0.4.0).
@@ -83,4 +83,8 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
 - Interface (22/12/2026): nos textos, "foto-guia" (nunca "âncora") e "Preparar" (nunca "Analisar"); 3º passo = Propagar.
   Janela com o estilo do Select, sem aplicativo separado e sem clique por foto. "Normal" nas escolhas = não manda
   nada ao motor. As escolhas ficam nas prefs do plugin, não no settings.json. Volta: tag `antes-da-interface` (v0.7.0).
+- Visual analógico (v1.1.0, 23/12/2026): guia do Select (papel, pastas, cromos), mockup em `testes/mockups/build-v6-analogico.py`.
+  Textos e botões fixos vão pintados nas imagens (mudou o texto = mudar `telas.py` e rodar `gerar.sh`); o que muda é escrito por cima.
+  Claro ou escuro segue o Mac só ao abrir a janela. Fontes emprestadas pelo motor até o fim da sessão, sem instalar.
+  Desenhos fixos e universais (casamento, ensaio, retrato), nunca fotos do projeto. Volta: tag `v1.0.1`.
 - Ponto de volta: tag `antes-das-cenas` (v0.6.13) e `testes/marco-antes-das-cenas/`.

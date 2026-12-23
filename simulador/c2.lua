@@ -1,5 +1,5 @@
 S=os.getenv('PWD'); dofile(S..'/ajuda.lua')
-carregarFotos('editado')
+carregarFotos('editado'); TEMA='escuro'
 for i=1,60 do FOTOS[i*3].d.cameraModel='Canon EOS R8' end; FOTOS[9].d.cameraModel='Canon EOS XYZ'; FOTOS[12].d.pickStatus=-1
 local nomes={}; for _,f in ipairs(FOTOS) do nomes[f.d.path]=f end
 local c
@@ -7,7 +7,7 @@ ESCREVENDO=true; do local cat=import('LrApplication').activeCatalog(); c=cat:cre
 PREFS.ajustarExposicao=false; PREFS.sensibilidadeCenas=5
 abrirMenu('Painel'); passar(3); print(tela()); confere(p().tela=='editar','projeto com azuis abre em Editar'); retrato('editar sem colecao')
 confere(PREFS.brilho==1 and PREFS.sensibilidadeCenas==4,'escolhas antigas convertidas')
-tocar('Preferências'); confere(tela():find('mesma cor')~=nil,'varias cameras mostra a caixa'); retrato('preferencias 2 cameras')
+tocar('Preferências'); confere(p().variasCameras,'varias cameras mostra a caixa'); retrato('preferencias 2 cameras')
 NOMODAL={function(t) local pp=t.contents.bind_to_object; print('     cams',pp.cam,pp.camInfo); return 'adicionar' end,
  function(t) local pp=t.contents.bind_to_object; pp.adj_RedHue=7; return 'ok' end, function(t) local pp=t.contents.bind_to_object; print('     RedHue salvo',pp.adj_RedHue); return 'cancel' end}
 tocar('Cores das câmeras',2); tocar('Cores das câmeras',2)

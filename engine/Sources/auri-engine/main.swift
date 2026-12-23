@@ -1,4 +1,5 @@
 import Foundation
+import CoreText
 import AuriCore
 
 // auri-engine: o motor do Auri Edits, chamado pelo plugin do Lightroom.
@@ -7,6 +8,7 @@ import AuriCore
 //   auri-engine analyze --job job.json --out result.json   (renderizações do Lightroom)
 //   auri-engine scenes --job job.json --out scenes.json
 //   auri-engine config --job mudancas.json --out config.json  (câmeras, histórico e cache)
+//   auri-engine fontes pasta                               (empresta as fontes da janela ao Lightroom)
 //   auri-engine version
 
 func fail(_ msg: String, code: Int32 = 1) -> Never {
@@ -29,6 +31,19 @@ guard let command = args.first else { fail("uso: auri-engine propagate --job job
 switch command {
 case "version", "--version":
     print("auri-engine \(AuriEngine.version)")
+
+case "fontes":
+    // Registra as fontes da pasta só até o fim da sessão do Mac: nada é instalado, e o Lightroom já aberto as enxerga.
+    let pasta = URL(fileURLWithPath: args.count > 1 ? args[1] : "", isDirectory: true)
+    let fontes = ((try? FileManager.default.contentsOfDirectory(at: pasta, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "ttf" }
+    if fontes.isEmpty { fail("Nenhuma fonte em \(pasta.path)") }
+    for f in fontes {
+        var e: Unmanaged<CFError>?
+        if CTFontManagerRegisterFontsForURL(f as CFURL, .session, &e) { continue }
+        let erro = e?.takeRetainedValue()
+        if erro.map(CFErrorGetCode) != CTFontManagerError.alreadyRegistered.rawValue { fail("Não consegui usar \(f.lastPathComponent): \(erro.map(String.init(describing:)) ?? "?")") }
+    }
+    print("ok fontes=\(fontes.count)")
 
 case "analyze":
     // auri-engine analyze --job job.json --out result.json

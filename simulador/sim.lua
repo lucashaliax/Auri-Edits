@@ -19,7 +19,8 @@ function T.pcall(fn,...)
   if r[1] then return unpack(r) end
   return false,r[2]
 end
-function T.execute(cmd) assert(coroutine.running(),'execute fora de tarefa'); local r=os.execute(cmd); coroutine.yield(0); return r end
+TEMA='claro'
+function T.execute(cmd) assert(coroutine.running(),'execute fora de tarefa'); if cmd:find('AppleInterfaceStyle') then return TEMA=='escuro' and 0 or 1 end; if cmd:find('"fontes"',1,true) then return 0 end; local r=os.execute(cmd); coroutine.yield(0); return r end
 ERROS={}
 function passar(seg)
   local fim=agora+seg
