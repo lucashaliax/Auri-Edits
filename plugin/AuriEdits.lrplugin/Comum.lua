@@ -33,6 +33,9 @@ for _, tipo in ipairs { 'Hue', 'Saturation', 'Luminance' } do
   end
 end
 
+-- 4634 -> 4.634
+function Comum.milhar(n) return (tostring(n):reverse():gsub('(%d%d%d)(%d)', '%1.%2'):reverse()) end
+
 function Comum.plural(n, um, varios) return tostring(n) .. ' ' .. (n == 1 and um or varios) end
 
 function Comum.ehAzul(raw, fmt)

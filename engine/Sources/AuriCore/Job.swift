@@ -189,5 +189,5 @@ public struct JobResult: Codable {
 }
 
 public enum AuriEngine {
-    public static let version = "1.1.0"
+    public static let version = "1.2.0"
 }

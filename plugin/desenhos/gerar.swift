@@ -17,33 +17,32 @@ func gravar(_ cg: CGImage, _ w: Int, _ h: Int, _ url: URL) {
     try! r.representation(using: .png, properties: [:])!.write(to: url)
 }
 
-// Régua de progresso: só a parte cheia (a régua fica no fundo). 51 quadros e 24 do vaivém. Valem para os dois temas.
-func faixa(_ nome: String, _ x: CGFloat, _ larg: CGFloat, _ cor: UInt32) {
+// Barra de progresso: só a parte cheia (o trilho fica no fundo). cheia = fotos marcadas; barra e vaivém = trabalhando.
+func faixa(_ pasta: URL, _ nome: String, _ x: CGFloat, _ larg: CGFloat, _ cor: UInt32) {
     for e in [1, 2] {
-        let c = CGContext(data: nil, width: 304 * e, height: 6 * e, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        let c = CGContext(data: nil, width: 332 * e, height: 4 * e, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.setFillColor(CGColor(srgbRed: CGFloat(cor >> 16) / 255, green: CGFloat(cor >> 8 & 255) / 255, blue: CGFloat(cor & 255) / 255, alpha: 1))
-        c.fill(CGRect(x: x * CGFloat(e), y: 0, width: larg * CGFloat(e), height: CGFloat(6 * e)))
-        gravar(c.makeImage()!, 304 * e, 6 * e, saida.appendingPathComponent(nome + (e == 2 ? "@2x" : "") + ".png"))
+        c.fill(CGRect(x: x * CGFloat(e), y: 0, width: larg * CGFloat(e), height: CGFloat(4 * e)))
+        gravar(c.makeImage()!, 332 * e, 4 * e, pasta.appendingPathComponent(nome + (e == 2 ? "@2x" : "") + ".png"))
     }
 }
 
 @MainActor func rodar() async throws {
-    for i in 0...50 {
-        faixa(String(format: "azul%02d", i), 0, 304 * CGFloat(i) / 50, 0x3E7BD6)
-        faixa(String(format: "barra%02d", i), 0, 304 * CGFloat(i) / 50, 0xE3A93F)
-    }
-    for i in 0..<24 { faixa(String(format: "vaivem%02d", i), (304 - 80) * (1 - cos(CGFloat(i) / 24 * 2 * .pi)) / 2, 80, 0xE3A93F) }
-
     let raiz = paginas.deletingLastPathComponent().deletingLastPathComponent()
     let v = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 1400))
     v.setValue(false, forKey: "drawsBackground")
     let jan = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     jan.contentView = v
     let tela = jan.backingScaleFactor
-    for tema in ["claro", "escuro"] {
+    for (tema, claro, vermelho) in [("grafite", UInt32(0xEFECE5), UInt32(0xE8483D)), ("preto", 0xECE9E2, 0xE0352B)] {
         let pasta = saida.appendingPathComponent(tema, isDirectory: true)
         try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        for i in 0...50 {
+            faixa(pasta, String(format: "cheia%02d", i), 0, 332 * CGFloat(i) / 50, claro)
+            faixa(pasta, String(format: "barra%02d", i), 0, 332 * CGFloat(i) / 50, vermelho)
+        }
+        for i in 0..<24 { faixa(pasta, String(format: "vaivem%02d", i), (332 - 80) * (1 - cos(CGFloat(i) / 24 * 2 * .pi)) / 2, 80, vermelho) }
         v.loadFileURL(paginas.appendingPathComponent("_\(tema).html"), allowingReadAccessTo: raiz)
         repeat { try await Task.sleep(nanoseconds: 200_000_000) } while v.isLoading
         _ = try await v.callAsyncJavaScript("await Promise.all([...document.fonts].map(f => f.load())); await document.fonts.ready; return 1", contentWorld: .page)
@@ -60,7 +59,7 @@ func faixa(_ nome: String, _ x: CGFloat, _ larg: CGFloat, _ cor: UInt32) {
                        pasta.appendingPathComponent(nome + (escala == 2 ? "@2x" : "") + ".png"))
             }
         }
-        if tema == "claro" {   // onde estão os textos que o Lightroom escreve (em pontos, dentro de cada peça)
+        if tema == "grafite" {   // onde estão os textos que o Lightroom escreve (em pontos, dentro de cada peça)
             v.pageZoom = 1
             let m = try await v.evaluateJavaScript("""
             [...document.querySelectorAll('.peca')].map(p => { document.querySelectorAll('.peca').forEach(q => q.style.display = q === p ? 'block' : 'none');

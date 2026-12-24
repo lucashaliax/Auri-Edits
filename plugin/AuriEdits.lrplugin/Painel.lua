@@ -24,7 +24,7 @@ local Passos = require 'Passos'
 local Propagacao = require 'Propagacao'
 local Extras = require 'Extras'
 local J = require 'Janela'
-local plural = Comum.plural
+local plural, milhar = Comum.plural, Comum.milhar
 local bind = LrView.bind
 
 local prefs = LrPrefs.prefsForPlugin()
@@ -46,6 +46,7 @@ local function janela(context, catalog)
   local ui                             -- andamento do trabalho atual (ver Comum.progresso)
   local meta, quadro, giro = 0, 0, 0   -- barra: até onde vai (nil = vaivém), onde está, quadro do vaivém
   local selecaoMudou, contarEm, modelos = false, 0, {}
+  local validas = {}                   -- fotos que contam no projeto: id -> true se for azul
 
   -- Vale também se a janela der erro ao abrir: o relógio para e o menu volta a seguir a seleção.
   context:addCleanupHandler(function() aberta = false; Comum.janela, Comum.pastas = nil, nil end)
@@ -57,10 +58,9 @@ local function janela(context, catalog)
   p.voltar, p.calibrar = prefs.voltar, prefs.calibrarCameras
   p.manter = true -- começa marcado a cada rodada, para não apagar correções sem querer
   p.quais, p.alvo = 1, 1
-  p.barra = J.arquivo('barra00', true)
-  p.adesivos = 0
+  p.barra = J.arquivo 'barra00'
   p.cenasIcone, p.cenasTitulo, p.cenasTexto = 'espera', 'Olhando as cenas…', ' '
-  p.andaTitulo, p.andaTexto, p.andaFase, p.andaNum, p.andaResto = ' ', ' ', ' ', '', ' '
+  p.andaTexto, p.andaFase, p.andaNum, p.andaResto = ' ', ' ', '', ' '
 
   -- As imagens de fundo seguem a tela e o passo.
   local function pintar()
@@ -89,8 +89,22 @@ local function janela(context, catalog)
   guardar('voltar', function(v) prefs.voltar = v end)
   guardar('calibrar', function(v) prefs.calibrarCameras = v end)
 
+  -- Os botões Preparar e Propagar dizem em quantas fotos vão mexer, conforme a escolha de quais.
+  local function botoes()
+    p.nPreparar = milhar(p.quais == 1 and p.total or p.selecionadas or 0)
+    p.nPropagar = milhar(p.alvo == 1 and (p.total or 0) - (p.nAzuis or 0) or p.selecionadasSemAzul or 0)
+  end
+  p:addObserver('quais', botoes)
+  p:addObserver('alvo', botoes)
+
   local function contarSelecionadas()
-    p.nSelecionadas = tostring(#Comum.fotosSelecionadas(catalog))
+    local n, semAzul = 0, 0
+    for _, photo in ipairs(Comum.fotosSelecionadas(catalog)) do
+      local azul = validas[photo.localIdentifier]
+      if azul ~= nil then n = n + 1; if not azul then semAzul = semAzul + 1 end end
+    end
+    p.selecionadas, p.selecionadasSemAzul = n, semAzul
+    botoes()
   end
 
   -- Relê o projeto: quantas fotos, quantas azuis, o que há em cada coleção.
@@ -98,13 +112,15 @@ local function janela(context, catalog)
     local fotos, nomes = Comum.fotosDoProjeto(catalog)
     local raw = catalog:batchGetRawMetadata(fotos, { 'colorNameForLabel', 'pickStatus', 'isVirtualCopy', 'fileFormat' })
     local fmt = catalog:batchGetFormattedMetadata(fotos, { 'label', 'cameraModel' })
-    local azul, visto, total, azuis = {}, {}, 0, 0
-    modelos = {}
+    local visto, total, azuis = {}, 0, 0
+    modelos, validas = {}, {}
     for _, photo in ipairs(fotos) do
       local r, m = raw[photo] or {}, fmt[photo] or {}
       if r.fileFormat ~= 'VIDEO' and not r.isVirtualCopy and r.pickStatus ~= -1 then
         total = total + 1
-        if Comum.ehAzul(r, m) then azuis = azuis + 1; azul[photo.localIdentifier] = true end
+        local azul = Comum.ehAzul(r, m) and true or false
+        validas[photo.localIdentifier] = azul
+        if azul then azuis = azuis + 1 end
         if m.cameraModel and not visto[m.cameraModel] then visto[m.cameraModel] = true; modelos[#modelos + 1] = m.cameraModel end
       end
     end
@@ -112,35 +128,31 @@ local function janela(context, catalog)
     local revisar = Cenas.naColecao(catalog, Comum.COLECAO_REVISAO, fotos)
     local cenas = Cenas.naColecao(catalog, Comum.COLECAO_INICIOS, fotos)
     local feitas = 0
-    for _, photo in ipairs(editar) do if azul[photo.localIdentifier] then feitas = feitas + 1 end end
+    for _, photo in ipairs(editar) do if validas[photo.localIdentifier] then feitas = feitas + 1 end end
 
     p.projeto = #nomes > 0 and table.concat(nomes, ', ') or 'Projeto'
-    p.fotos = plural(total, 'foto', 'fotos')
-    p.nTodas = tostring(total)
-    p.nAlvos = tostring(total - azuis)
+    p.total = total
     p.variasCameras = #modelos > 1
-    p.temCenas, p.nCenas = #cenas > 0, tostring(#cenas)
+    p.temCenas, p.nCenas = #cenas > 0, milhar(#cenas)
     p.nEditar, p.nAzuis = #editar, azuis
-    p.nRevisar = tostring(#revisar)
+    p.nRevisar, p.restoRevisar = milhar(#revisar), #revisar == 1 and 'foto separada para conferir' or 'fotos separadas para conferir'
     if #editar > 0 then
-      p.tituloEditar = 'Edite ' .. plural(#editar, 'foto', 'fotos') .. ' do seu jeito'
-      p.contaNum, p.contaResto = tostring(feitas), string.format('de %d marcadas de azul', #editar)
+      p.contaNum, p.contaResto = milhar(feitas), 'de ' .. milhar(#editar) .. ' marcadas de azul'
       p.fracao = feitas / #editar
       p.notaAzuis = feitas == #editar and 'Tudo pronto para propagar.'
         or azuis > feitas and ('Mais ' .. plural(azuis - feitas, 'azul', 'azuis') .. ' fora da coleção.')
         or 'Atualiza sozinho enquanto você edita.'
     else
-      p.tituloEditar = azuis > 0 and 'Nenhuma foto faltando' or 'Nenhuma foto escolhida'
-      p.contaNum, p.contaResto = tostring(azuis), azuis == 1 and 'foto marcada de azul' or 'fotos marcadas de azul'
+      p.contaNum, p.contaResto = milhar(azuis), azuis == 1 and 'foto marcada de azul' or 'fotos marcadas de azul'
       p.fracao = azuis > 0 and 1 or 0
       p.notaAzuis = azuis > 0 and 'Tudo pronto para propagar.' or 'Use Preparar para escolher quais fotos editar.'
     end
-    -- Os cromos do desenho são 12: os adesivos mostram a proporção (o primeiro já na primeira foto azul).
-    p.adesivos = p.fracao > 0 and math.max(1, math.floor(p.fracao * J.CROMOS)) or 0
     if p.tela == 'editar' then meta = p.fracao * 50 end
     local deste = prefs.ultimaPasta == (Comum.pastas or {})[1]
-    p.nEditadas = deste and tostring(prefs.ultimaQtd or 0) or '0'
+    local editadas = deste and prefs.ultimaQtd or 0
+    p.nEditadas = milhar(editadas) .. (editadas == 1 and ' foto' or ' fotos')
     notas()
+    contarSelecionadas()
   end
 
   -- Caixa da aba Propagar: o que está faltando antes de propagar. Demora um pouco, então roda à parte.
@@ -191,7 +203,6 @@ local function janela(context, catalog)
   local function carregar(pastas)
     Comum.pastas = pastas
     contar()
-    contarSelecionadas()
     p.abriu = p.nAzuis > 0
     if prefs.ultimaPasta == pastas[1] then ir(4) elseif p.nEditar > 0 or p.nAzuis > 0 then ir(2) else ir(1) end
   end
@@ -199,7 +210,7 @@ local function janela(context, catalog)
   -- Trabalho -----------------------------------------------------------------------
 
   -- Roda fn(ui) mostrando o andamento na janela. fn devolve o passo seguinte, ou nil para ficar no atual.
-  local function trabalhar(titulo, texto, fn)
+  local function trabalhar(texto, fn)
     LrTasks.startAsyncTask(function()
       if ui then return end
       local voltarPara = p.passo
@@ -207,12 +218,12 @@ local function janela(context, catalog)
         ui = {}
         ui.passo = function(nome, feitas, total)
           if not aberta then return end
-          p.andaNum, p.andaResto = feitas and tostring(feitas) or '', feitas and 'de ' .. total or ' '
+          p.andaNum, p.andaResto = feitas and milhar(feitas) or '', feitas and 'de ' .. milhar(total) .. ' fotos' or ' '
           p.andaFase = feitas and ' ' or nome:sub(1, 1):upper() .. nome:sub(2) .. '…'
           meta = feitas and feitas / math.max(1, total) * 50 or nil
           if feitas == 1 then quadro = 0 end
         end
-        p.andaTitulo, p.andaTexto, p.andaFase, p.andaNum, p.andaResto = titulo, texto, 'Começando…', '', ' '
+        p.andaTexto, p.andaFase, p.andaNum, p.andaResto = texto, 'Começando…', '', ' '
         meta, quadro, p.tela = nil, 0, 'andamento'
         local ok, destino = LrTasks.pcall(fn, ui)
         ui = nil
@@ -234,7 +245,7 @@ local function janela(context, catalog)
   end
 
   local function preparar()
-    trabalhar('Olhando a luz das fotos', 'Não edite as fotos até terminar.', function(anda)
+    trabalhar('Não edite as fotos até terminar.', function(anda)
       local fotos = escolhidas 'quais'
       if #fotos == 0 then return end
       -- Com cenas marcadas, a quantidade só vale se elas forem divididas de novo.
@@ -267,7 +278,7 @@ local function janela(context, catalog)
   end
 
   local function propagar()
-    trabalhar('Propagando a edição', prefs.voltar and 'Quando terminar, esta janela volta para a frente.' or 'Pode deixar trabalhando.', function(anda)
+    trabalhar(prefs.voltar and 'Quando terminar, esta janela volta para a frente.' or 'Pode deixar trabalhando.', function(anda)
       local fotos = escolhidas 'alvo'
       if #fotos == 0 then return end
       fotos = Comum.comAncorasDoProjeto(catalog, fotos)
@@ -312,8 +323,7 @@ local function janela(context, catalog)
 
   local texto, linha, botao = J.texto, J.linha, J.botao
   local function sim(v) return v end
-  local QTD, QUAIS = { 'Menos', 'Normal', 'Mais' }, { { 'Projeto inteiro', bind 'nTodas' }, { 'Selecionadas', bind 'nSelecionadas' } }
-  local ALVO = { { 'Projeto inteiro', bind 'nAlvos' }, { 'Selecionadas', bind 'nSelecionadas' } }
+  local QTD, QUAIS = { 'Menos', 'Normal', 'Mais' }, { 'Projeto inteiro', 'Selecionadas' }
   local LUZ = { 'Não', 'Suave', 'Normal', 'Forte' }
   local function juntar(...) -- várias listas em uma
     local t = {}
@@ -323,84 +333,81 @@ local function janela(context, catalog)
 
   local telas = {}
   telas.preparar = {
-    textos = { J.seletor('qtd', 360, QTD), J.nota(403, bind 'notaQtd'), J.seletor('quais', 464, QUAIS) },
-    cliques = juntar({ J.zonasSeletor(p, 'qtd', 360, QTD) }, { J.zonasSeletor(p, 'quais', 464, QUAIS) },
-      { botao(617, 'Preparar fotos', preparar) }),
+    textos = { J.seletor('qtd', 240, QTD), J.nota(281, bind 'notaQtd'), J.seletor('quais', 339, QUAIS), J.acao('nPreparar', 127, 'Preparar') },
+    cliques = juntar({ J.zonasSeletor(p, 'qtd', 240, QTD) }, { J.zonasSeletor(p, 'quais', 339, QUAIS) },
+      { botao(210, 142, 'Preparar fotos', preparar) }),
   }
 
   local function continuar() ir(3) end
   telas.editar = {
     textos = {
-      J.adesivos 'adesivos',
-      texto(J.X, 238, J.UTIL, bind 'tituloEditar', { tam = 24, peso = 'ExtraBold' }),
-      J.numero('contaNum', 'contaResto', J.X, 316, 26, { tam = 14, vao = 7, desce = 8 }),
-      J.regua(356, bind 'barra'), J.nota(369, bind 'notaAzuis'),
-      texto(270, 486, 50, bind 'nCenas', { tam = 12, peso = 'Mono', cinza = true, lado = 'right' }),
+      J.numero('contaNum', 'contaResto', 213, true),
+      J.barra(260, bind 'barra'), J.nota(273, bind 'notaAzuis'),
+      texto(228, 409, 100, bind 'nCenas', { peso = 'Mono', apagado = true, lado = 'right' }),
       -- Depois de abrir as fotos, os dois botões trocam de lugar.
-      J.quando('abriu', sim, J.img(0, 546, J.LARG, 130, 'editar-aberto')),
+      J.quando('abriu', sim, J.img(0, J.ALT - 56, J.LARG, 56, 'editar-aberto')),
     },
     cliques = {
-      linha(479, 'Ver o início de cada cena', abrir(Comum.COLECAO_INICIOS, 'library', 'Use Preparar para separar as cenas.')),
-      botao(569, 'principal', function() if p.abriu then continuar() else abrirEditar() end end),
-      botao(619, 'secundario', function() if p.abriu then abrirEditar() else continuar() end end),
+      linha(397, 'Ver o início de cada cena', abrir(Comum.COLECAO_INICIOS, 'library', 'Use Preparar para separar as cenas.')),
+      botao(138, 102, 'secundario', function() if p.abriu then abrirEditar() else continuar() end end),
+      botao(248, 104, 'principal', function() if p.abriu then continuar() else abrirEditar() end end),
     },
   }
 
   local caixas = {}
   for _, nome in ipairs { 'falta', 'cenas', 'certo', 'espera' } do
-    caixas[#caixas + 1] = J.quando('cenasIcone', function(v) return v == nome end, J.img(46, 373, 34, 34, 'caixa-' .. nome))
+    caixas[#caixas + 1] = J.quando('cenasIcone', function(v) return v == nome end, J.img(33, 231, 20, 20, 'caixa-' .. nome))
   end
   telas.propagar = {
     textos = juntar(caixas, {
-      texto(92, 370, 238, bind 'cenasTitulo', { peso = 'Bold' }),
-      texto(92, 389, 238, bind 'cenasTexto', { tam = 13, cinza = true, linhas = 2 }),
-      J.seletor('alvo', 477, ALVO), J.marcado('manter', 521),
+      texto(65, 230, 274, bind 'cenasTitulo', { peso = 'SemiBold' }),
+      texto(65, 248, 274, bind 'cenasTexto', { tam = 11, apagado = true, linhas = 2 }),
+      J.seletor('alvo', 332, QUAIS), J.marcado('manter', 376), J.acao('nPropagar', 153, 'Propagar em'),
     }),
-    cliques = juntar({ J.zonasSeletor(p, 'alvo', 477, ALVO) }, {
-      linha(521, 'Não mexer nas que corrigi à mão', function() p.manter = not p.manter end),
-      botao(617, 'Propagar edição', propagar),
+    cliques = juntar({ J.zonasSeletor(p, 'alvo', 332, QUAIS) }, {
+      linha(376, 'Não mexer nas que corrigi à mão', function() p.manter = not p.manter end, 28),
+      botao(184, 168, 'Propagar edição', propagar),
     }),
   }
 
   telas.conferir = {
     textos = {
-      texto(34, 315, 146, bind 'nEditadas', { tam = 36, peso = 'ExtraBold', lado = 'center' }),
-      texto(192, 315, 146, bind 'nRevisar', { tam = 36, peso = 'ExtraBold', lado = 'center' }),
+      J.numero('nRevisar', 'restoRevisar', 200),
+      texto(208, 348, 120, bind 'nEditadas', { peso = 'Mono', apagado = true, lado = 'right' }),
     },
     cliques = {
-      linha(496, 'Resumo da última propagação', acao(function()
+      linha(336, 'Resumo da última propagação', acao(function()
         LrDialogs.message('Resumo da última propagação', prefs.ultimoTexto or 'Nenhuma propagação ainda.', 'info')
       end)),
-      botao(569, 'Abrir as separadas', abrir(Comum.COLECAO_REVISAO, 'develop', 'Nenhuma foto deste projeto ficou separada para conferir.')),
-      botao(619, 'Propagar de novo', continuar),
+      botao(90, 123, 'Propagar de novo', continuar),
+      botao(221, 131, 'Abrir as separadas', abrir(Comum.COLECAO_REVISAO, 'develop', 'Nenhuma foto deste projeto ficou separada para conferir.')),
     },
   }
 
   telas.andamento = {
     textos = {
-      texto(J.X, 265, J.UTIL, bind 'andaTitulo', { tam = 25, peso = 'ExtraBold' }),
-      texto(J.X, 300, J.UTIL, bind 'andaTexto', { cinza = true, linhas = 2 }),
-      J.numero('andaNum', 'andaResto', J.X, 360, 52, { tam = 16, vao = 8, desce = 37 }),
-      texto(J.X, 397, J.UTIL, bind 'andaFase', { tam = 16, peso = 'Bold' }),
-      J.regua(434, bind 'barra'),
+      texto(J.X, 159, J.UTIL, bind 'andaTexto', { cinza = true, linhas = 2 }),
+      J.numero('andaNum', 'andaResto', 220),
+      texto(J.X, 239, J.UTIL, bind 'andaFase', { peso = 'Medium' }),
+      J.barra(269, bind 'barra'),
     },
-    cliques = { botao(617, 'Cancelar', cancelar) },
+    cliques = { botao(275, 77, 'Cancelar', cancelar) },
   }
 
   local function fecharPref() ir(p.passo) end
   telas.pref = {
     textos = {
-      J.seletor('luz', 209, LUZ), J.nota(252, bind 'notaLuz'), J.seletor('rev', 311, QTD), J.nota(354, bind 'notaRev'),
-      J.marcado('voltar', 382),
-      J.quando('variasCameras', sim, J.img(J.X, 416, J.UTIL, 34, 'calibrar'), J.marcado('calibrar', 416)),
+      J.seletor('luz', 136, LUZ), J.nota(177, bind 'notaLuz'), J.seletor('rev', 229, QTD), J.nota(270, bind 'notaRev'),
+      J.marcado('voltar', 298),
+      J.quando('variasCameras', sim, J.img(J.X, 326, J.UTIL, 28, 'calibrar'), J.marcado('calibrar', 326)),
     },
-    cliques = juntar({ J.zonasSeletor(p, 'luz', 209, LUZ) }, { J.zonasSeletor(p, 'rev', 311, QTD) }, {
-      linha(382, 'Trazer a janela para a frente ao terminar', function() p.voltar = not p.voltar end),
-      linha(416, 'Deixar as câmeras com a mesma cor', function() if p.variasCameras then p.calibrar = not p.calibrar end end),
-      linha(460, 'Cores das câmeras', acao(function() Extras.cameras(catalog, modelos) end)),
-      linha(494, 'Histórico', acao(function() Extras.historico(catalog) end)),
-      linha(528, 'Limpar cache', acao(function() Comum.exclusivo(function() Extras.limparCache(catalog) end) end)),
-      botao(617, 'Pronto', fecharPref),
+    cliques = juntar({ J.zonasSeletor(p, 'luz', 136, LUZ) }, { J.zonasSeletor(p, 'rev', 229, QTD) }, {
+      linha(298, 'Trazer a janela para a frente ao terminar', function() p.voltar = not p.voltar end, 28),
+      linha(326, 'Deixar as câmeras com a mesma cor', function() if p.variasCameras then p.calibrar = not p.calibrar end end, 28),
+      linha(366, 'Cores das câmeras', acao(function() Extras.cameras(catalog, modelos) end)),
+      linha(406, 'Histórico', acao(function() Extras.historico(catalog) end)),
+      linha(446, 'Limpar cache', acao(function() Comum.exclusivo(function() Extras.limparCache(catalog) end) end)),
+      botao(286, 66, 'Pronto', fecharPref),
     }),
   }
 
@@ -420,9 +427,9 @@ local function janela(context, catalog)
           nome = string.format('vaivem%02d', giro)
         else
           quadro = quadro + ((meta or 0) - quadro) * 0.35
-          nome = string.format((p.tela == 'editar' and 'azul' or 'barra') .. '%02d', math.max(0, math.min(50, math.floor(quadro + 0.5))))
+          nome = string.format((p.tela == 'editar' and 'cheia' or 'barra') .. '%02d', math.max(0, math.min(50, math.floor(quadro + 0.5))))
         end
-        local arquivo = J.arquivo(nome, true)
+        local arquivo = J.arquivo(nome)
         if p.barra ~= arquivo then p.barra = arquivo end
 
         if not Comum.ocupado and selecaoMudou then
