@@ -10,10 +10,10 @@ public enum ImageLoaderError: Error, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .unreadable(let p): return "Não consegui abrir o arquivo \(p)"
-        case .noMetadata(let p): return "Arquivo sem data de captura: \(p)"
-        case .unsupported(let p): return "Formato não suportado neste sistema: \(p)"
-        case .noPreview(let p): return "Sem prévia da câmera para medir (use Preparar antes de editar): \(p)"
+        case .unreadable(let p): return tr("Não consegui abrir o arquivo \(p)", "Could not open the file \(p)")
+        case .noMetadata(let p): return tr("Arquivo sem data de captura: \(p)", "File without a capture date: \(p)")
+        case .unsupported(let p): return tr("Formato não suportado neste sistema: \(p)", "Format not supported on this system: \(p)")
+        case .noPreview(let p): return tr("Sem prévia da câmera para medir (use Preparar antes de editar): \(p)", "No camera preview to measure (use Prepare before editing): \(p)")
         }
     }
 }

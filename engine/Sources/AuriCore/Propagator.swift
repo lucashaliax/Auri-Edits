@@ -126,12 +126,13 @@ public final class Propagator {
             CameraCount(model: m, photos: camCount[m]!.0, anchors: camCount[m]!.1, inLibrary: library.calibration(for: m) != nil)
         }
         for c in result.cameras where !c.inLibrary {
-            result.warnings.append("Câmera fora da biblioteca: \(c.model) (\(plural(c.photos, "foto", "fotos"))). Ela foi editada sem calibração.")
+            result.warnings.append(tr("Câmera fora da biblioteca: \(c.model) (\(plural(c.photos, "foto", "fotos"))). Ela foi editada sem calibração.",
+                                      "Camera not in the library: \(c.model) (\(plural(c.photos, "photo", "photos"))). It was edited without calibration."))
         }
 
         if anchors.isEmpty {
-            result.warnings.append(anchorsAll.isEmpty ? "Nenhuma foto-guia pôde ser lida. Marque as fotos editadas com rótulo azul."
-                                   : "Todas as fotos-guia estão em preto e branco. Marque de azul pelo menos uma foto colorida.")
+            result.warnings.append(anchorsAll.isEmpty ? tr("Nenhuma foto-guia pôde ser lida. Marque as fotos editadas com rótulo azul.", "No guide photo could be read. Give the edited photos the blue label.")
+                                   : tr("Todas as fotos-guia estão em preto e branco. Marque de azul pelo menos uma foto colorida.", "All guide photos are black and white. Label at least one color photo blue."))
             result.attention = true
             result.stats.withoutAnchor = targets.count
             result.stats.seconds = Date().timeIntervalSince(start)
@@ -239,7 +240,8 @@ public final class Propagator {
         }
         let raw = result.results.filter { $0.whiteBalanceNotConverted == true }.count
         if raw > 0 {
-            result.warnings.append(plural(raw, "foto usou", "fotos usaram") + " foto-guia de outra câmera sem converter o balanço de branco, porque o projeto não foi preparado antes de editar (ou foi em uma versão antiga). Confira a cor.")
+            result.warnings.append(tr(plural(raw, "foto usou", "fotos usaram") + " foto-guia de outra câmera sem converter o balanço de branco, porque o projeto não foi preparado antes de editar (ou foi em uma versão antiga). Confira a cor.",
+                                      plural(raw, "photo", "photos") + " used a guide photo from another camera without converting white balance, because the project was not prepared before editing (or was prepared in an old version). Check the color."))
             result.attention = true
         }
         result.stats.anchorsUsed = used.count
@@ -355,6 +357,8 @@ public final class Propagator {
 }
 
 /// "1 foto", "3 fotos".
+/// Texto que a pessoa lê, no idioma que o plugin manda em AURI_LANG (sem ela, português).
+public func tr(_ pt: String, _ en: String) -> String { ProcessInfo.processInfo.environment["AURI_LANG"] == "en" ? en : pt }
 public func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
 
 func round2(_ x: Double) -> Double { (x * 100).rounded() / 100 }

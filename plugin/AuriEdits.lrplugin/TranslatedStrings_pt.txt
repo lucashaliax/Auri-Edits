@@ -1,0 +1,3 @@
+"$$$/AuriEdits/Menu/Prepare=Preparar fotos"
+"$$$/AuriEdits/Menu/PrepareSelected=Preparar selecionadas"
+"$$$/AuriEdits/Menu/Propagate=Propagar…"

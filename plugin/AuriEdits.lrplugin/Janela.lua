@@ -18,11 +18,13 @@ local LrPathUtils = import 'LrPathUtils'
 local LrTasks = import 'LrTasks'
 
 local Engine = require 'Engine'
+local Idioma = require 'Idioma'
 
 local Janela = {}
 
 local f = LrView.osFactory()
 local bind = LrView.bind
+local T = Idioma.T
 
 local LARG, ALT, TOPO = 372, 556, 100 -- a janela e a faixa do topo (nome do projeto e passos)
 local X, UTIL = 20, 332               -- começo e largura do conteúdo
@@ -33,17 +35,26 @@ local function cor(hex)
   return LrColor(tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255)
 end
 local TEMAS = {
+  claro = { fundo = cor 'E1E2E3', texto = cor '1B1C1D', cinza = cor '36383A', apagado = cor '55585B', tinta = cor 'F3F4F5' },
   grafite = { fundo = cor '2A2A28', texto = cor 'EFECE5', cinza = cor 'D4D0C7', apagado = cor 'BAB6AD', tinta = cor '1E1E1C' },
-  preto = { fundo = cor '0E0E0D', texto = cor 'ECE9E2', cinza = cor 'C9C5BC', apagado = cor 'A9A59C', tinta = cor '121211' },
 }
 
 local tema, temFontes = 'grafite', false
 
--- Mac no claro = grafite; Mac no escuro = preto. Também empresta as fontes ao Lightroom. Chamar dentro de uma tarefa, antes de montar.
--- A janela fica com o tema de quando foi aberta.
-function Janela.preparar()
+-- As escolhas de aparência, na ordem do seletor. Sistema: Mac no claro = claro; Mac no escuro = grafite.
+Janela.APARENCIAS = { 'sistema', 'claro', 'grafite' }
+function Janela.temaDe(aparencia)
+  if TEMAS[aparencia] then return aparencia end
   local escuro = LrTasks.execute('/usr/bin/defaults read -g AppleInterfaceStyle 2>/dev/null | /usr/bin/grep -q Dark') == 0
-  tema = escuro and 'preto' or 'grafite'
+  return escuro and 'grafite' or 'claro'
+end
+
+function Janela.tema() return tema end
+
+-- Escolhe o tema e empresta as fontes ao Lightroom. Chamar dentro de uma tarefa, antes de montar.
+-- A janela fica com o tema e o idioma de quando foi aberta: para trocar, ela reabre.
+function Janela.preparar(aparencia)
+  tema = Janela.temaDe(aparencia)
   -- As fontes valem até o fim da sessão do Mac e não são instaladas. Sem elas, vai a fonte do sistema.
   temFontes = Engine.run({ 'fontes', LrPathUtils.child(_PLUGIN.path, 'fontes') },
     LrPathUtils.child(LrPathUtils.getStandardFilePath('temp'), 'auri-edits-fontes.txt'))
@@ -51,8 +62,12 @@ function Janela.preparar()
   Janela.zonas = {}
 end
 
--- Imagem do tema atual.
-function Janela.arquivo(nome) return _PLUGIN:resourceId('img/' .. tema .. '/' .. nome .. '.png') end
+-- Imagem do tema atual. As que têm texto pintado ficam numa pasta por idioma.
+local SEM_TEXTO = { cheia = true, barra = true, vaivem = true, acao = true, marcado = true, azul = true, caixa = true }
+function Janela.arquivo(nome)
+  local pasta = SEM_TEXTO[nome:match('^%l+')] and '' or Idioma.atual() .. '/'
+  return _PLUGIN:resourceId('img/' .. tema .. '/' .. pasta .. nome .. '.png')
+end
 
 local FONTES = { Regular = 'InterTight-Regular', Medium = 'InterTight-Regular_Medium', SemiBold = 'InterTight-Regular_SemiBold',
   Mono = 'IBMPlexMono-Regular', MonoMedium = 'IBMPlexMono-Medium' }
@@ -93,13 +108,13 @@ local texto = Janela.texto
 
 -- Peças de tela -------------------------------------------------------------------
 
--- Seletor: os nomes estão pintados no fundo; a imagem da opção escolhida vai por cima. y = começo do trilho.
+-- Seletor: os nomes estão pintados no fundo; a imagem da opção escolhida (op-conjunto-número) vai por cima. y = começo do trilho.
 local OPCAO = { [2] = 163, [3] = 108, [4] = 81 }
 local function inicio(n, i) return X + (UTIL - n * OPCAO[n]) / 2 + (i - 1) * OPCAO[n] end
-function Janela.seletor(chave, y, nomes)
+function Janela.seletor(chave, y, nomes, conjunto)
   local n, itens = #nomes, {}
   for i in ipairs(nomes) do
-    itens[i] = quando(chave, function(v) return v == i end, img(inicio(n, i), y + 3, OPCAO[n], 26, 'op' .. n .. '-' .. i))
+    itens[i] = quando(chave, function(v) return v == i end, img(inicio(n, i), y + 3, OPCAO[n], 26, 'op-' .. (conjunto or chave) .. '-' .. i))
   end
   return pilha(LARG, ALT, itens)
 end
@@ -139,7 +154,7 @@ function Janela.acao(chave, base, antes)
     local larg = base + folga
     local x = X + UTIL - larg
     itens[n] = quando(chave, function(v) return #(v or '') == n end, img(x, BOTAO, larg, 32, 'acao' .. larg),
-      texto(x + 28, BOTAO + 8, larg - 30, bind { key = chave, transform = function(v) return antes .. ' ' .. (v or '') .. (v == '1' and ' foto' or ' fotos') end },
+      texto(x + 28, BOTAO + 8, larg - 30, bind { key = chave, transform = function(v) return antes .. ' ' .. (v or '') .. ' ' .. T(v == '1' and 'foto' or 'fotos') end },
         { peso = 'SemiBold', cor = TEMAS[tema].tinta }))
   end
   return pilha(LARG, ALT, itens)
@@ -187,7 +202,7 @@ function Janela.montar(p, passos, ir, ajustes, telas)
     zonas[#zonas + 1] = f:view { visible = bind { key = 'tela', transform = visivel }, width = LARG, height = ALT - TOPO,
       margin = 0, spacing = 0, cliques(nome, TOPO, ALT, t.cliques) }
   end
-  local topo = { { 332, 10, 28, 28, 'Preferências', ajustes, 'Preferências' } }
+  local topo = { { 332, 10, 28, 28, 'Preferências', ajustes, T 'Preferências' } }
   for i, nome in ipairs(passos) do topo[#topo + 1] = { inicio(4, i), 60, OPCAO[4], 32, nome, function() ir(i) end } end
   return f:view { bind_to_object = p, margin = 0, spacing = 0, pilha(LARG, ALT, {
     em(0, 0, f:picture { value = bind 'topo', width = LARG, height = TOPO }),
@@ -196,6 +211,17 @@ function Janela.montar(p, passos, ir, ajustes, telas)
     pilha(LARG, ALT, textos),
     f:column { spacing = 0, margin = 0, cliques('topo', 0, TOPO, topo), pilha(LARG, ALT - TOPO, zonas) },
   }) }
+end
+
+-- As páginas da primeira abertura: cada uma é uma imagem inteira (p.fundo). cliquesDe[página] = áreas de clique.
+function Janela.montarGuia(p, cliquesDe)
+  local zonas = {}
+  for n, lista in ipairs(cliquesDe) do
+    zonas[n] = f:view { visible = bind { key = 'pagina', transform = function(v) return v == n end }, width = LARG, height = ALT,
+      margin = 0, spacing = 0, cliques(n, 0, ALT, lista) }
+  end
+  return f:view { bind_to_object = p, margin = 0, spacing = 0, pilha(LARG, ALT, {
+    em(0, 0, f:picture { value = bind 'fundo', width = LARG, height = ALT }), pilha(LARG, ALT, zonas) }) }
 end
 
 return Janela

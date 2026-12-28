@@ -19,8 +19,8 @@ function T.pcall(fn,...)
   if r[1] then return unpack(r) end
   return false,r[2]
 end
-TEMA='claro'
-function T.execute(cmd) assert(coroutine.running(),'execute fora de tarefa'); if cmd:find('AppleInterfaceStyle') then return TEMA=='escuro' and 0 or 1 end; if cmd:find('"fontes"',1,true) then return 0 end; local r=os.execute(cmd); coroutine.yield(0); return r end
+TEMA='claro'; MAC='pt'
+function T.execute(cmd) assert(coroutine.running(),'execute fora de tarefa'); if cmd:find('AppleInterfaceStyle') then return TEMA=='escuro' and 0 or 1 end; if cmd:find('AppleLanguages') then return MAC=='pt' and 0 or 1 end; if cmd:find('"fontes"',1,true) then return 0 end; local r=os.execute(cmd); coroutine.yield(0); return r end
 ERROS={}
 function passar(seg)
   local fim=agora+seg
@@ -136,12 +136,12 @@ function CAT:setSelectedPhotos(a,l) SEL={a}; for _,p in ipairs(l) do SEL[#SEL+1]
 function avisa() if JAN and JAN.aberta then JAN.t.selectionChangeObserver() end end
 function novaFoto(id,d) d.dev=d.dev or {}; local p=foto(id,d); FOTOS[#FOTOS+1]=p; local dir=PU.parent(d.path)
   if not PASTAS[dir] then local l={}; PASTAS[dir]={l=l,getName=function() return PU.leafName(dir) end,getPhotos=function() return l end} end; table.insert(PASTAS[dir].l,p); return p end
-RENDER={falha=0}
+RENDER={falha=0}; REDE=false; PEDIDOS=0; SITE=''; prefs.guiaVisto=true
 local mod={LrTasks=T,LrBinding=B,LrView=V,LrFunctionContext=C,LrDialogs=D,LrFileUtils=FU,LrPathUtils=PU,
  LrColor=function(r,g,b) return {cor={r,g,b}} end, LrPrefs={prefsForPlugin=function() return prefs end},
  LrProgressScope=escopo, LrDate={currentTime=function() return agora end,timeToUserFormat=function() return '22/12 20:36' end,timeFromComponents=function() return 0 end,timeZone=function() return 0 end},
  LrApplication={activeCatalog=function() return CAT end}, LrApplicationView={switchToModule=function(m) MODULO=m end},
- LrShell={}, LrHttp={}, LrExportSession=function(t) return {renditions=function(self,o) local i=0; return function() if o.progressScope:isCanceled() then return end; i=i+1; local p=t.photosToExport[i]; if not p then return end
+ LrShell={}, LrHttp={get=function(u) assert(coroutine.running(),'internet fora de tarefa'); PEDIDOS=PEDIDOS+1; T.sleep(0.2); if not REDE then return nil,{error=1} end; return REDE.corpo,{status=REDE.status} end,openUrlInBrowser=function(u) SITE=u end}, LrExportSession=function(t) return {renditions=function(self,o) local i=0; return function() if o.progressScope:isCanceled() then return end; i=i+1; local p=t.photosToExport[i]; if not p then return end
    return i,{photo=p,waitForRender=function() T.sleep(0.3); if RENDER.falha>0 then RENDER.falha=RENDER.falha-1; return false,'disco cheio' end; return true,S..'/render.jpg' end} end end} end}
 function import(n) return assert(mod[n],'import '..n) end
 setmetatable(_G,{__index=function(_,k) if k=='MODALRES' or k=='NOMODAL' then return nil end; realerror('variavel global desconhecida: '..tostring(k),2) end})

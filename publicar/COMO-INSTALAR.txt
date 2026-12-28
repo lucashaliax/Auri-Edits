@@ -1,0 +1,32 @@
+AURI EDITS: COMO INSTALAR
+
+Precisa de: Mac com chip Apple (M1 ou mais novo), macOS 13 ou mais novo e Lightroom Classic.
+
+INSTALAR
+1. Feche o Lightroom Classic (Cmd + Q).
+2. Dê dois cliques em "Instalar Auri Edits".
+3. O Mac vai avisar que não conhece o desenvolvedor. É esperado: o plugin não é vendido na App Store.
+   - Clique em OK (ou "Concluído"). Não mande para o Lixo.
+   - Abra Ajustes do Sistema > Privacidade e Segurança.
+   - Role até o fim. Ao lado de "Instalar Auri Edits", clique em "Abrir Mesmo Assim" e confirme.
+4. Siga o instalador até o fim.
+
+USAR
+1. Abra o Lightroom Classic.
+2. Na Biblioteca, abra a pasta do projeto e clique em uma foto.
+3. No menu do alto da tela: Biblioteca > Extras de plug-in > Auri Edits...
+4. Na primeira vez, escolha o idioma e a aparência. Um guia curto mostra os passos.
+
+NÃO APARECEU NO MENU?
+- Feche o Lightroom por completo (Cmd + Q) e abra de novo.
+- Confira em Arquivo > Gerenciador de plug-ins se "Auri Edits" está na lista e ligado.
+
+JÁ TINHA O PLUGIN EM OUTRA PASTA?
+Remova o antigo em Arquivo > Gerenciador de plug-ins antes de instalar, para não ficarem dois.
+
+DESINSTALAR
+Feche o Lightroom. No Finder, menu Ir > Ir para a Pasta..., cole a linha abaixo e jogue fora o AuriEdits.lrplugin:
+~/Library/Application Support/Adobe/Lightroom/Modules
+
+Desenvolvido para Auri Memórias por Lucas Haliax.
+https://github.com/lucashaliax/Auri-Edits

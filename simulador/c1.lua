@@ -35,6 +35,6 @@ tocar('Preparar'); SEL={FOTOS[5],FOTOS[6],FOTOS[7]}; avisa(); passar(1); confere
 -- outro projeto
 novaFoto(1,{path='/outro/a.CR3',cameraModel='Canon EOS R8',fileFormat='RAW',pickStatus=0,dateTimeOriginal=1,colorNameForLabel='grey',label='',dev={}}); SEL={FOTOS[#FOTOS]}; avisa(); passar(2); confere(p().projeto=='outro','troca de projeto pela selecao'); print(tela())
 JAN.fecha(); passar(5); confere(vivas()==0 and rawget(require('Comum'),'pastas')==nil,'fechou tudo, tarefas vivas '..vivas())
-abrirMenu('Painel'); passar(2); confere(NJAN==2,'abre outra vez depois de fechar'); confere(p().corpo:find('grafite')~=nil,'Mac claro: grafite'); JAN.fecha(); passar(3); TEMA='escuro'; abrirMenu('Painel'); passar(2); confere(p().corpo:find('preto')~=nil,'Mac escuro: preto'); JAN.fecha(); passar(3)
+abrirMenu('Painel'); passar(2); confere(NJAN==2,'abre outra vez depois de fechar'); confere(p().corpo:find('/claro/pt/')~=nil,'Mac claro: claro'); JAN.fecha(); passar(3); TEMA='escuro'; abrirMenu('Painel'); passar(2); confere(p().corpo:find('/grafite/pt/')~=nil,'Mac escuro: grafite'); JAN.fecha(); passar(3)
 local ni=0; for _ in pairs(IMG) do ni=ni+1 end; print('imagens usadas',ni)
 print('ERROS',#ERROS,'FALHAS',rawget(_G,'FALHAS') or 0); gravarHtml('c1')

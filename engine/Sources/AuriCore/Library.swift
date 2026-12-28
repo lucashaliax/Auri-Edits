@@ -233,7 +233,8 @@ public enum Store {
     /// Grava a calibração. Nunca por cima de um arquivo que não deu para ler: ele pode ter as câmeras do usuário.
     public static func saveCameraLibrary(_ lib: CameraLibrary) throws {
         struct Unreadable: Error, CustomStringConvertible { let description: String }
-        if camerasUnreadable { throw Unreadable(description: "o arquivo \(AuriPaths.cameras.path) existe, mas não dá para ler. Abra a pasta Calibração e espere o iCloud terminar de baixar.") }
+        if camerasUnreadable { throw Unreadable(description: tr("o arquivo \(AuriPaths.cameras.path) existe, mas não dá para ler. Abra a pasta Calibração e espere o iCloud terminar de baixar.",
+                                                                 "the file \(AuriPaths.cameras.path) exists but cannot be read. Open the Calibração folder and wait for iCloud to finish downloading.")) }
         try save(lib, to: AuriPaths.cameras)
     }
 

@@ -26,15 +26,15 @@ VERSAO="$("$MOTOR" version | awk '{print $2}')"
 echo
 echo "2/2  Montando o plugin"
 OUT="$RAIZ/Compilado"
-rm -rf "$OUT"
+rm -rf "$OUT/AuriEdits.lrplugin"
 mkdir -p "$OUT"
 mkdir -p "$RAIZ/plugin/AuriEdits.lrplugin/bin"
 cp "$MOTOR" "$RAIZ/plugin/AuriEdits.lrplugin/bin/auri-engine"
-cp -R "$RAIZ/plugin/AuriEdits.lrplugin" "$OUT/"
+cp -R "$RAIZ/plugin/AuriEdits.lrplugin" "$OUT/"; find "$OUT" -name .DS_Store -delete
 codesign --force --sign - "$OUT/AuriEdits.lrplugin/bin/auri-engine" >/dev/null 2>&1 || true
 codesign --force --sign - "$RAIZ/plugin/AuriEdits.lrplugin/bin/auri-engine" >/dev/null 2>&1 || true
 
 echo
 echo "Pronto: Auri Edits $VERSAO"
 echo "  Plugin: $OUT/AuriEdits.lrplugin"
-open "$OUT"
+[ -n "$SEM_FINDER" ] || open "$OUT"

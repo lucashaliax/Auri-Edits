@@ -16,7 +16,7 @@ m=json.load(open(glob.glob(R+'/medidas/*.json')[0]))
 print(type(m),list(m)[:3] if isinstance(m,dict) else m[0], {k:(type(v).__name__,len(v) if hasattr(v,'__len__') else v) for k,v in m.items()} if len(m)<20 else '')
 json.dump(j,open(S+'/trab.json','w'))
 shutil.copy(glob.glob(R+'/medidas/*.json')[0],S+'/medidas-orig.json')
-subprocess.run(['sips','-s','format','jpeg','-z','340','512',A+'/plugin/AuriEdits.lrplugin/img/fundo.png','--out',S+'/render.jpg'],capture_output=True)
+if not os.path.exists(S+'/render.jpg'): subprocess.run(['sips','-s','format','jpeg','-z','340','512',A+'/plugin/AuriEdits.lrplugin/img/grafite/pt/preparar.png','--out',S+'/render.jpg'],capture_output=True)
 p=j['photos'][0]; cat=S+'/cat/x.lrcat'
 json.dump({'version':1,'catalog':cat,'photos':[{'id':p['id'],'path':p['path'],'renderPath':S+'/render.jpg','isAnchor':False,'captureTime':p['captureTime'],'cameraModel':p['cameraModel']}]},open(S+'/tmp/a.json','w'))
 env={**os.environ,'AURI_SUPPORT_DIR':S+'/sup','AURI_CONFIG_DIR':S+'/Auri Edits/Calibração'}

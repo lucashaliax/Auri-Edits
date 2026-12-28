@@ -14,3 +14,5 @@ simulador/*
 !simulador/rodar.sh
 !simulador/luarun.c
 graphify-out/
+divulgacao/.*
+__pycache__/

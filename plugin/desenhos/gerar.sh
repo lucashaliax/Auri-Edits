@@ -1,6 +1,6 @@
 #!/bin/bash
 # Gera as imagens da janela (plugin/AuriEdits.lrplugin/img). Rodar só quando mudar o desenho em telas.py.
-set -e
+set -eo pipefail
 cd "$(dirname "$0")"
 IMG=../AuriEdits.lrplugin/img
 mkdir -p .gerado; rm -rf "$IMG"; mkdir -p "$IMG"

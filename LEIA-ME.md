@@ -1,4 +1,4 @@
-# Auri Edits (v1.2.0)
+# Auri Edits (v1.3.0)
 
 Plugin do Lightroom Classic. Tudo fica dentro do Lightroom: preparar, editar,
 propagar, conferir, câmeras e histórico. O motor (`auri-engine`) vai dentro do
@@ -16,6 +16,10 @@ Se aparecer algum erro, mande um print da janela do Terminal ou o arquivo
 
 ## 2. Instalar
 
+Para outras pessoas, o caminho é o instalador do [README](README.md). Ele põe o plugin em
+`~/Library/Application Support/Adobe/Lightroom/Modules` e a calibração fica em
+`~/Library/Application Support/Auri Edits/Calibração`. O que vem abaixo é a instalação à mão, em uma pasta própria.
+
 O plugin fica em `Lightroom Plugins/Auri Edits/`, igual ao Snapshotter:
 
 - `Auri Edits/AuriEdits.lrplugin`: o plugin
@@ -24,7 +28,7 @@ O plugin fica em `Lightroom Plugins/Auri Edits/`, igual ao Snapshotter:
 
 Para atualizar: feche o Lightroom (Cmd+Q), substitua só `Auri Edits/AuriEdits.lrplugin`
 pelo de `Compilado` e abra o Lightroom. Em Arquivo > Gerenciador de plug-ins > Auri Edits,
-a linha "Motor" deve mostrar 1.2.0.
+a linha "Motor" deve mostrar 1.3.0.
 
 ## 3. Menu (Biblioteca > Extras de plug-in, ou Arquivo > Extras de plug-in)
 
@@ -55,13 +59,18 @@ Cena = mesmo lugar e mesma luz, em sequência. Cada foto só usa fotos-guia da p
 ## 4. A janela
 
 Fica aberta ao lado do Lightroom. O projeto é a pasta da foto selecionada; ao selecionar uma foto
-de outra pasta, a janela troca de projeto. Ela abre em grafite com o Mac no modo claro e em preto com o Mac no escuro.
+de outra pasta, a janela troca de projeto. A aparência padrão é a do sistema: clara com o Mac no modo claro, grafite com o Mac no escuro.
 
 1. **Preparar**: antes de editar. Mede a luz das fotos, separa as cenas e escolhe quais você edita.
 2. **Editar**: abre a coleção das escolhidas na Revelação e conta as marcadas de azul (tecla 9).
 3. **Propagar**: cada foto recebe a edição da foto-guia mais parecida. "Não mexer nas que corrigi à
    mão" volta marcado a cada rodada.
 4. **Conferir**: abre a coleção das fotos que merecem uma olhada.
+
+Na primeira abertura, a janela pergunta o idioma e a aparência e mostra um guia de cinco páginas.
+
+**Aparência e sobre** (dentro das Preferências): aparência (Sistema, Claro ou Grafite), idioma, versão, rever o guia e
+procurar atualização. O aviso de versão nova aparece sozinho, no máximo uma vez por dia.
 
 **Preferências** (ícone no alto): brilho, quantas fotos separar para conferir, trazer a janela para a
 frente ao terminar, cores das câmeras, histórico e limpar cache. "Normal" é o comportamento padrão.

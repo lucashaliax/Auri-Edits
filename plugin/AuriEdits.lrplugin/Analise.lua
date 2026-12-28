@@ -13,13 +13,14 @@ local LrExportSession = import 'LrExportSession'
 local Engine = require 'Engine'
 local Comum = require 'Comum'
 local plural = Comum.plural
+local T = require('Idioma').T
 
 local Analise = {}
 
 -- fotos: lista de LrPhoto. soEstes: conjunto de ids (localIdentifier em texto) a medir, ou nil para todas.
 -- ui: andamento da janela (opcional, ver Comum.progresso). Devolve um resumo, ou nil e uma mensagem.
 function Analise.run(catalog, fotos, soEstes, ui)
-  if not Engine.path() then return nil, 'O motor do Auri Edits não foi encontrado. ' .. Comum.motorAusente() end
+  if not Engine.path() then return nil, T 'O motor do Auri Edits não foi encontrado.' .. ' ' .. Comum.motorAusente() end
 
   local raw = catalog:batchGetRawMetadata(fotos, { 'path', 'colorNameForLabel', 'isVirtualCopy', 'fileFormat', 'dateTimeOriginal' })
   local fmt = Comum.formatados(catalog, fotos, { 'label', 'cameraModel' })
@@ -45,7 +46,7 @@ function Analise.run(catalog, fotos, soEstes, ui)
   local renders = LrPathUtils.child(pasta, 'renders')
   LrFileUtils.createAllDirectories(renders)
 
-  local titulo = 'gerando prévias de ' .. plural(#candidatas, 'foto', 'fotos')
+  local titulo = T 'gerando prévias de ' .. plural(#candidatas, 'foto', 'fotos')
   local progresso, feitas = Comum.progresso(ui, titulo), 0
   local sessao = LrExportSession {
     photosToExport = candidatas,
@@ -96,14 +97,14 @@ function Analise.run(catalog, fotos, soEstes, ui)
   resumo.primeiraFalha = primeiraFalha
 
   if #job.photos == 0 and resumo.interrompida then return resumo end
-  if #job.photos == 0 then return nil, 'Não consegui gerar as prévias. ' .. tostring(primeiraFalha) end
+  if #job.photos == 0 then return nil, T 'Não consegui gerar as prévias. ' .. tostring(primeiraFalha) end
 
-  progresso = Comum.progresso(ui, 'medindo ' .. plural(#job.photos, 'foto', 'fotos'))
+  progresso = Comum.progresso(ui, T 'medindo ' .. plural(#job.photos, 'foto', 'fotos'))
   progresso:setIndeterminate()
   local res, erro = Comum.rodarMotor('analyze', job, pasta)
   progresso:done()
   LrFileUtils.delete(renders)
-  if not res then return nil, 'O motor não conseguiu medir as fotos. ' .. tostring(erro) end
+  if not res then return nil, T 'O motor não conseguiu medir as fotos. ' .. tostring(erro) end
   resumo.medidas = res.analyzed or 0
   if res.errors and #res.errors > 0 then
     resumo.erros = #res.errors
@@ -114,7 +115,7 @@ end
 
 function Analise.texto(r)
   local linhas = { plural(r.medidas or 0, 'foto medida', 'fotos medidas') .. '.' }
-  if r.interrompida then linhas[#linhas + 1] = 'Interrompido. O que já foi medido fica guardado: prepare de novo para medir o resto.' end
+  if r.interrompida then linhas[#linhas + 1] = T 'Interrompido. O que já foi medido fica guardado: prepare de novo para medir o resto.' end
   if (r.falhas or 0) > 0 then linhas[#linhas + 1] = plural(r.falhas, 'prévia falhou', 'prévias falharam') .. ': ' .. tostring(r.primeiraFalha) end
   if (r.erros or 0) > 0 then linhas[#linhas + 1] = plural(r.erros, 'foto não pôde ser medida: ', 'fotos não puderam ser medidas: ') .. r.primeiroErro end
   return table.concat(linhas, '\n')

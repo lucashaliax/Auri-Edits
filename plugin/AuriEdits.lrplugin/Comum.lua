@@ -11,12 +11,23 @@ local LrProgressScope = import 'LrProgressScope'
 
 local Json = require 'Json'
 local Engine = require 'Engine'
+local Idioma = require 'Idioma'
+local T = Idioma.T
 
 local Comum = {}
 
-Comum.COLECAO_SUGERIDAS = 'Auri Edits · Editar estas'
-Comum.COLECAO_REVISAO = 'Auri Edits · Revisar'
-Comum.COLECAO_INICIOS = 'Início de cena' -- primeira foto de cada cena; o usuário corrige
+-- As coleções do plugin. O nome segue o idioma só quando elas nascem: se o catálogo já tem uma delas, vale o nome que está lá.
+local COLECOES = { COLECAO_SUGERIDAS = 'Auri Edits · Editar estas', COLECAO_REVISAO = 'Auri Edits · Revisar',
+  COLECAO_INICIOS = 'Início de cena' } -- primeira foto de cada cena; o usuário corrige
+for chave, nome in pairs(COLECOES) do Comum[chave] = nome end
+function Comum.nomearColecoes(catalog)
+  local tem = {}
+  for _, c in ipairs(catalog:getChildCollections() or {}) do tem[c:getName()] = true end
+  for chave, pt in pairs(COLECOES) do
+    local atual, outro = T(pt), Idioma.atual() == 'en' and pt or Idioma.EN[pt]
+    Comum[chave] = not tem[atual] and tem[outro] and outro or atual
+  end
+end
 
 -- Ajustes que dizem se uma foto propagada foi corrigida à mão. Mesma lista de PropagatedRecord.keys (motor).
 Comum.CHAVES_EDICAO = { 'ToneCurvePV2012', 'ToneCurvePV2012Red', 'ToneCurvePV2012Green', 'ToneCurvePV2012Blue',
@@ -33,10 +44,11 @@ for _, tipo in ipairs { 'Hue', 'Saturation', 'Luminance' } do
   end
 end
 
--- 4634 -> 4.634
-function Comum.milhar(n) return (tostring(n):reverse():gsub('(%d%d%d)(%d)', '%1.%2'):reverse()) end
+-- 4634 -> 4.634 (4,634 em inglês)
+function Comum.milhar(n) return (tostring(n):reverse():gsub('(%d%d%d)(%d)', Idioma.atual() == 'en' and '%1,%2' or '%1.%2'):reverse()) end
 
-function Comum.plural(n, um, varios) return tostring(n) .. ' ' .. (n == 1 and um or varios) end
+-- um e varios em português: a tradução é feita aqui.
+function Comum.plural(n, um, varios) return tostring(n) .. ' ' .. T(n == 1 and um or varios) end
 
 function Comum.ehAzul(raw, fmt)
   local rotulo = string.lower(tostring((fmt or {}).label or ''))
@@ -171,9 +183,9 @@ end
 -- ele devolve 'aborted' e não grava nada.
 function Comum.gravar(catalog, titulo, fn, segundos)
   local ok, r = LrTasks.pcall(function()
-    return catalog:withWriteAccessDo('Auri Edits: ' .. titulo, fn, { timeout = segundos or 30 })
+    return catalog:withWriteAccessDo('Auri Edits: ' .. T(titulo), fn, { timeout = segundos or 30 })
   end)
-  if ok and r == 'aborted' then return false, 'o catálogo está ocupado. Tente de novo.' end
+  if ok and r == 'aborted' then return false, T 'o catálogo está ocupado. Tente de novo.' end
   return ok, not ok and tostring(r) or nil
 end
 
@@ -189,7 +201,7 @@ function Comum.rodarMotor(comando, job, pasta, extras)
   local jobPath = LrPathUtils.child(pasta, comando .. '-job.json')
   local outPath = LrPathUtils.child(pasta, comando .. '-result.json')
   local fh = io.open(jobPath, 'w')
-  if not fh then return nil, 'Não consegui gravar o arquivo de trabalho em ' .. pasta end
+  if not fh then return nil, T 'Não consegui gravar o arquivo de trabalho em ' .. pasta end
   fh:write(Json.encode(job))
   fh:close()
   local args = { comando, '--job', jobPath, '--out', outPath }
@@ -197,7 +209,7 @@ function Comum.rodarMotor(comando, job, pasta, extras)
   local ok, log = Engine.run(args, LrPathUtils.child(pasta, comando .. '.log'))
   if not ok or LrFileUtils.exists(outPath) ~= 'file' then return nil, (log or ''):sub(1, 600) end
   local res, erro = Json.decode(LrFileUtils.readFile(outPath) or '')
-  if not res then return nil, 'Resposta do motor ilegível: ' .. tostring(erro) end
+  if not res then return nil, T 'Resposta do motor ilegível: ' .. tostring(erro) end
   return res
 end
 
@@ -209,23 +221,39 @@ function Comum.progresso(ui, titulo)
   return escopo
 end
 
+-- Ações curtas de um clique, fora da linha do clique (o Lightroom só deixa ler o catálogo dentro de uma tarefa).
+function Comum.acao(fn)
+  return function()
+    LrTasks.startAsyncTask(function()
+      local ok, err = LrTasks.pcall(fn)
+      if not ok then LrDialogs.message(T 'Auri Edits: algo deu errado', tostring(err), 'critical') end
+    end)
+  end
+end
+
 -- Roda uma coisa por vez (janela e menu dividem a trava) e mostra o erro, se der. Devolve true se rodou bem.
 function Comum.exclusivo(fn)
   if Comum.ocupado then
-    LrDialogs.message('O Auri Edits ainda está trabalhando', 'Espere terminar ou cancele pela barra de progresso no alto do Lightroom.', 'info')
+    LrDialogs.message(T 'O Auri Edits ainda está trabalhando', T 'Espere terminar ou cancele pela barra de progresso no alto do Lightroom.', 'info')
     return false
   end
   Comum.ocupado = true
   local ok, err = LrTasks.pcall(fn)
   Comum.ocupado = false
-  if not ok then LrDialogs.message('Auri Edits: algo deu errado', tostring(err), 'critical') end
+  if not ok then LrDialogs.message(T 'Auri Edits: algo deu errado', tostring(err), 'critical') end
   return ok
 end
 
 function Comum.motorAusente()
-  return 'O programa auri-engine não está na pasta "bin" do plugin. Reinstale o AuriEdits.lrplugin a partir da pasta Compilado.'
+  return T 'O programa auri-engine não está na pasta "bin" do plugin. Instale o Auri Edits de novo.'
 end
 
-function Comum.catalogo() return LrApplication.activeCatalog() end
+-- O catálogo aberto, já com o nome das coleções acertado. Chamar dentro de uma tarefa.
+function Comum.catalogo()
+  Idioma.descobrir()
+  local catalog = LrApplication.activeCatalog()
+  Comum.nomearColecoes(catalog)
+  return catalog
+end
 
 return Comum

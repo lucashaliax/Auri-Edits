@@ -52,7 +52,7 @@ case "analyze":
         fail("uso: auri-engine analyze --job job.json --out result.json")
     }
     guard let data = FileManager.default.contents(atPath: jobPath),
-          let job = try? JSONDecoder().decode(Job.self, from: data) else { fail("Arquivo de trabalho inválido: \(jobPath)") }
+          let job = try? JSONDecoder().decode(Job.self, from: data) else { fail(tr("Arquivo de trabalho inválido: \(jobPath)", "Invalid job file: \(jobPath)")) }
     var cache = FeatureCache.load(catalog: job.catalog)
     var asShot = Store.asShot(catalog: job.catalog)
     let photos = job.photos.filter { $0.path != nil && $0.renderPath != nil }
@@ -82,7 +82,7 @@ case "analyze":
         try cache.save(catalog: job.catalog)
         try Store.save(asShot, to: AuriPaths.asShot(catalog: job.catalog))
         try encoder.encode(Out(analyzed: n, errors: errors)).write(to: URL(fileURLWithPath: outPath), options: .atomic)
-    } catch { fail("Não consegui guardar as medidas: \(error)") }
+    } catch { fail(tr("Não consegui guardar as medidas: \(error)", "Could not store the measurements: \(error)")) }
     print("ok medidas=\(n) erros=\(errors.count) total=\(cache.entries.count) as-shot=\(entries.filter { $0?.1 != nil }.count)")
 
 case "scenes":
@@ -91,9 +91,9 @@ case "scenes":
     guard let jobPath = arg("--job", in: args), let outPath = arg("--out", in: args) else {
         fail("uso: auri-engine scenes --job job.json --out scenes.json")
     }
-    guard let data = FileManager.default.contents(atPath: jobPath) else { fail("Não encontrei o arquivo \(jobPath)") }
+    guard let data = FileManager.default.contents(atPath: jobPath) else { fail(tr("Não encontrei o arquivo \(jobPath)", "File not found: \(jobPath)")) }
     let job: Job
-    do { job = try JSONDecoder().decode(Job.self, from: data) } catch { fail("Arquivo de trabalho inválido: \(error)") }
+    do { job = try JSONDecoder().decode(Job.self, from: data) } catch { fail(tr("Arquivo de trabalho inválido: \(error)", "Invalid job file: \(error)")) }
     let extra = args.indices.filter { args[$0] == "--extra-cache" && $0 + 1 < args.count }.map { args[$0 + 1] }
     let features = FeatureCache.load(catalog: job.catalog, extraDirs: extra)
     let engine = Propagator(settings: Store.engineSettings(), library: Store.cameraLibrary())
@@ -116,16 +116,16 @@ case "scenes":
     let record = Store.load(PropagatedRecord.self, from: PropagatedRecord.url(catalog: job.catalog)) ?? PropagatedRecord()
     out.inheritedAnchors = record.inheritedCurves(anchors: job.photos.filter { $0.isAnchor })
     do { try encoder.encode(out).write(to: URL(fileURLWithPath: outPath), options: .atomic) }
-    catch { fail("Não consegui gravar \(outPath): \(error)") }
+    catch { fail(tr("Não consegui gravar \(outPath): \(error)", "Could not write \(outPath): \(error)")) }
     print("ok fotos=\(out.photos) medidas=\(out.measured) cenas=\(out.scenes.count) sugeridas=\(out.suggestedIds.count)")
 
 case "propagate":
     guard let jobPath = arg("--job", in: args), let outPath = arg("--out", in: args) else {
         fail("uso: auri-engine propagate --job job.json --out result.json")
     }
-    guard let data = FileManager.default.contents(atPath: jobPath) else { fail("Não encontrei o arquivo \(jobPath)") }
+    guard let data = FileManager.default.contents(atPath: jobPath) else { fail(tr("Não encontrei o arquivo \(jobPath)", "File not found: \(jobPath)")) }
     var job: Job
-    do { job = try JSONDecoder().decode(Job.self, from: data) } catch { fail("Arquivo de trabalho inválido: \(error)") }
+    do { job = try JSONDecoder().decode(Job.self, from: data) } catch { fail(tr("Arquivo de trabalho inválido: \(error)", "Invalid job file: \(error)")) }
 
     // Fotos corrigidas à mão depois da última propagação.
     let recordURL = PropagatedRecord.url(catalog: job.catalog)
@@ -157,22 +157,26 @@ case "propagate":
     result.stats.measuredByCamera = byCamera
     result.kept = kept.sorted()
     if anchorsByCamera > 0 {
-        result.warnings.append(plural(anchorsByCamera, "foto-guia foi editada", "fotos-guia foram editadas") + " antes de Preparar. A comparação com as outras fotos é menos precisa: confira a exposição.")
+        result.warnings.append(tr(plural(anchorsByCamera, "foto-guia foi editada", "fotos-guia foram editadas") + " antes de Preparar. A comparação com as outras fotos é menos precisa: confira a exposição.",
+                                  plural(anchorsByCamera, "guide photo was edited", "guide photos were edited") + " before Prepare. The comparison with the other photos is less accurate: check the exposure."))
     }
     if byCamera > 0 {
-        result.warnings.append(plural(byCamera, "foto não tinha medição do passo Preparar e foi medida", "fotos não tinham medição do passo Preparar e foram medidas") + " pela prévia da câmera, que é menos precisa. Use Preparar logo depois da seleção, antes de editar.")
+        result.warnings.append(tr(plural(byCamera, "foto não tinha medição do passo Preparar e foi medida", "fotos não tinham medição do passo Preparar e foram medidas") + " pela prévia da câmera, que é menos precisa. Use Preparar logo depois da seleção, antes de editar.",
+                                  plural(byCamera, "photo had no measurement from Prepare and was measured", "photos had no measurement from Prepare and were measured") + " from the camera preview, which is less accurate. Use Prepare right after culling, before editing."))
     }
     if Store.camerasUnreadable {
-        result.warnings.append("O arquivo da calibração das câmeras (cameras.json) não pôde ser lido, então foram usados os valores de fábrica. Abra a pasta Calibração, espere o iCloud terminar e propague de novo.")
+        result.warnings.append(tr("O arquivo da calibração das câmeras (cameras.json) não pôde ser lido, então foram usados os valores de fábrica. Abra a pasta Calibração, espere o iCloud terminar e propague de novo.",
+                                  "The camera calibration file (cameras.json) could not be read, so the factory values were used. Open the Calibração folder, wait for iCloud to finish and propagate again."))
         result.attention = true
     }
 
     // Âncoras que vieram de uma propagação anterior e mantêm a curva herdada.
     let inherited = record.inheritedCurves(anchors: job.photos.filter { $0.isAnchor })
     if !inherited.isEmpty {
-        result.warnings.append(plural(inherited.count, "foto-guia ainda tem", "fotos-guia ainda têm") + " a curva que o plugin copiou de outra: " +
+        result.warnings.append(tr(plural(inherited.count, "foto-guia ainda tem", "fotos-guia ainda têm") + " a curva que o plugin copiou de outra: ",
+                                  plural(inherited.count, "guide photo still has", "guide photos still have") + " the curve the plug-in copied from another one: ") +
             inherited.prefix(8).joined(separator: ", ") + (inherited.count > 8 ? "…" : "") +
-            ". Se não foi de propósito, ajuste a curva delas e propague de novo.")
+            tr(". Se não foi de propósito, ajuste a curva delas e propague de novo.", ". If that was not on purpose, adjust their curve and propagate again."))
     }
     let photoById = Dictionary(job.photos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     for r in result.results {
@@ -184,13 +188,14 @@ case "propagate":
         try Store.save(engine.asShot, to: AuriPaths.asShot(catalog: job.catalog))
         try Store.save(record, to: recordURL)
     } catch {
-        result.warnings.append("Não consegui guardar o que foi aplicado em cada foto (\(error.localizedDescription)). No próximo Propagar, fotos que você não mexeu podem contar como corrigidas à mão.")
+        result.warnings.append(tr("Não consegui guardar o que foi aplicado em cada foto (\(error.localizedDescription)). No próximo Propagar, fotos que você não mexeu podem contar como corrigidas à mão.",
+                                  "Could not store what was applied to each photo (\(error.localizedDescription)). On the next Propagate, photos you did not touch may count as corrected by hand."))
         result.attention = true
     }
 
     do {
         try encoder.encode(result).write(to: URL(fileURLWithPath: outPath), options: .atomic)
-    } catch { fail("Não consegui gravar \(outPath): \(error)") }
+    } catch { fail(tr("Não consegui gravar \(outPath): \(error)", "Could not write \(outPath): \(error)")) }
 
     RunLog.save(command: "propagar", catalog: job.catalog, files: [(jobPath, "trabalho.json"), (outPath, "resposta.json")])
 
@@ -213,20 +218,20 @@ case "config":
     var catalogPath: String?
     if let data = FileManager.default.contents(atPath: jobPath), !data.isEmpty {
         let edits: ConfigEdits
-        do { edits = try JSONDecoder().decode(ConfigEdits.self, from: data) } catch { fail("Mudanças inválidas: \(error)") }
+        do { edits = try JSONDecoder().decode(ConfigEdits.self, from: data) } catch { fail(tr("Mudanças inválidas: \(error)", "Invalid changes: \(error)")) }
         catalogPath = edits.catalog
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
         var lib = Store.cameraLibrary()
         let before = lib
         edits.apply(to: &lib, date: f.string(from: Date()))
         if lib != before {
-            do { try Store.saveCameraLibrary(lib) } catch { fail("Não consegui gravar a biblioteca: \(error)") }
+            do { try Store.saveCameraLibrary(lib) } catch { fail(tr("Não consegui gravar a biblioteca: \(error)", "Could not save the library: \(error)")) }
         }
         if !edits.clearCache.isEmpty { CacheItem.clear(ids: edits.clearCache, catalog: catalogPath, keep: Set(edits.keepPaths)) }
     }
     let snap = ConfigSnapshot.load(catalog: catalogPath)
     do { try encoder.encode(snap).write(to: URL(fileURLWithPath: outPath), options: .atomic) }
-    catch { fail("Não consegui gravar \(outPath): \(error)") }
+    catch { fail(tr("Não consegui gravar \(outPath): \(error)", "Could not write \(outPath): \(error)")) }
     print("ok cameras=\(snap.library.cameras.count) historico=\(snap.history.count)")
 
 default:

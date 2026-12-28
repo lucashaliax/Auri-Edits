@@ -21,7 +21,7 @@ function tela() return table.concat(textos(JAN.t.contents,{}),' ¦ ') end
 -- os botões da tela atual e do topo, pela lista de áreas de clique da Janela
 local function achar(t)
   local z=require('Janela').zonas
-  for volta=1,2 do for _,b in ipairs(z) do if (b.onde=='topo' or b.onde==p().tela) and (b.nome==t or volta==2 and b.nome:find(t,1,true)==1) then return b end end end end
+  for volta=1,2 do for _,b in ipairs(z) do if (b.onde=='topo' or b.onde==p().tela or b.onde==p().pagina) and (b.nome==t or volta==2 and b.nome:find(t,1,true)==1) then return b end end end end
 function tocar(t,seg) local b=achar(t); assert(b,'nao achei o botao: '..t..' em '..tela()); print('> toca '..t); b.acao(); passar(seg or 1) end
 function espera(max) local a=0; while p().tela=='andamento' and a<max do passar(0.5); a=a+0.5 end end
 function colecaoDe(n) local r=0; for _,c in ipairs(COLS) do if c.nome==n then r=#c:getPhotos() end end; return r end

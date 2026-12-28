@@ -12,6 +12,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
   Editar, Propagar, Conferir e as Preferências), **Preparar fotos**, **Preparar selecionadas**, **Propagar…**.
   `Painel.lua` = telas; `Janela.lua` = peças do desenho (ler as regras no topo); `Extras.lua` = caixas de câmeras,
   histórico e cache; `img/` é gerada por `plugin/desenhos/gerar.sh` (o desenho está em `telas.py`); `fontes/` = Inter Tight e IBM Plex Mono.
+- `publicar/empacotar.sh`: monta os arquivos do release (instalador .pkg em zip e plugin em zip); `divulgacao/`: as 4 imagens do README (`gerar.sh`).
 - `Compilar Auri Edits.command`: compila o motor e monta `Compilado/AuriEdits.lrplugin`.
 - `testes/` (fora do Git, só neste Mac): projeto teste, bases de regressão, XMPs das âncoras,
   exemplos de calibração e o contexto antigo (`CONTEXTO-AURI-EDITS.md`, v0.4.0).
@@ -22,6 +23,7 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
   (o script já usa). Testes: `cd engine && swift test --scratch-path ...` (33 testes; precisam do Xcode: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer).
 - Lua: `simulador/rodar.sh` roda a janela inteira num Lightroom de mentira (com a Lua do próprio
   Lightroom e o motor de verdade, em pastas isoladas) e gera o desenho das telas em HTML. Rodar a cada mudança nos .lua.
+  `textos.py` (roda junto) acusa frase sem tradução. O c4 falha em "vao para Revisar" desde a v1.1.0: 4 RAW do teste saíram do disco Endurance.
 - O usuário instala e testa no Lightroom. **Não operar o Lightroom.**
 
 ## Instalação (no Mac do usuário)
@@ -84,8 +86,17 @@ O usuário é fotógrafo (Auri Memórias), não programa: explicar em português
   Só o plugin, sem aplicativo separado e sem clique por foto. "Normal" nas escolhas = não manda
   nada ao motor. As escolhas ficam nas prefs do plugin, não no settings.json. Volta: tag `antes-da-interface` (v0.7.0).
 - Visual Mira (v1.2.0, 24/12/2026): guia do usuário (instrumento escuro, um acento vermelho), preview em `testes/mockups/build-v7-mira.py`.
-  Mac no claro = grafite; Mac no escuro = preto (só ao abrir a janela). O tema claro da guia não é usado, por decisão do usuário.
   Textos e botões fixos vão pintados nas imagens (mudou o texto = mudar `telas.py` e rodar `gerar.sh`); o que muda é escrito por cima.
   Fontes (Inter Tight e IBM Plex Mono) emprestadas pelo motor até o fim da sessão, sem instalar. Sem ilustrações.
   Cada número aparece uma vez: a quantidade de fotos fica no botão. Vermelho só no passo ativo e em tarefa. Volta: tag `v1.1.0`.
+- v1.3.0 (28/12/2026), decisões do usuário:
+  - Aparência: Sistema (padrão; Mac no claro = claro, no escuro = grafite), Claro ou Grafite. O tema preto foi removido. Trocar tema ou idioma fecha e reabre a janela.
+  - Idiomas: português e inglês. Textos em português no código, dentro de `T '...'` (`Idioma.lua`); os pintados em `desenhos/ingles.py`; os do motor em `tr(...)`;
+    os menus seguem o idioma do Lightroom (`TranslatedStrings_pt.txt`). Coleção que já existe no catálogo mantém o nome.
+    Os botões e linhas têm que cair no mesmo lugar nos dois idiomas: `gerar.sh` para com erro se não couber.
+  - Primeira abertura (`Guia.lua`): idioma e aparência, depois o guia. Sobre: "Desenvolvido para Auri Memórias por Lucas Haliax".
+  - Atualização (`Atualizacao.lua`): pergunta ao GitHub qual é o último release, no máximo uma vez por dia. O repositório precisa ser público.
+  - **Todo release** leva os dois arquivos de `publicar/empacotar.sh`, com os mesmos nomes de sempre (`Auri-Edits.zip`, `AuriEdits-plugin.zip`): o README e o aviso apontam para eles.
+    Trocar a versão em `Info.lua` e `Job.swift`. Sem conta de desenvolvedor da Apple, o Mac pede "Abrir Mesmo Assim".
+  - **O repositório é público**: nada de clientes nem e-mail pessoal. O instalador não é para o Mac do usuário (o plugin dele fica na pasta própria; dariam dois).
 - Ponto de volta: tag `antes-das-cenas` (v0.6.13) e `testes/marco-antes-das-cenas/`.

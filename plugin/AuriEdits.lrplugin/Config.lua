@@ -6,6 +6,7 @@ local LrPathUtils = import 'LrPathUtils'
 local LrFileUtils = import 'LrFileUtils'
 
 local Comum = require 'Comum'
+local Idioma = require 'Idioma'
 
 local Config = {}
 
@@ -47,12 +48,12 @@ end
 -- "68,7 MB"
 function Config.tamanho(bytes)
   bytes = tonumber(bytes) or 0
-  local function num(v, casas) return (string.format('%.' .. casas .. 'f', v):gsub('%.', ',')) end
+  local function num(v, casas) return (string.format('%.' .. casas .. 'f', v):gsub('%.', Idioma.atual() == 'en' and '.' or ',')) end
   if bytes >= 1e9 then return num(bytes / 1e9, 1) .. ' GB' end
   if bytes >= 1e6 then return num(bytes / 1e6, 1) .. ' MB' end
   if bytes >= 1e3 then return num(bytes / 1e3, 0) .. ' KB' end
   if bytes > 0 then return bytes .. ' bytes' end
-  return 'vazio'
+  return Idioma.T 'vazio'
 end
 
 -- Nome curto para mostrar ("Canon EOS R8" → "EOS R8").

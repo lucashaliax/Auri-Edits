@@ -1,0 +1,5 @@
+#!/bin/bash
+# Tira a versão anterior antes de pôr a nova, para não sobrar arquivo antigo. Só mexe no próprio plugin.
+# $2 = a pasta Modules do Lightroom desta pessoa. A calibração fica em outro lugar e não é tocada.
+[ -d "$2/AuriEdits.lrplugin" ] && rm -rf "$2/AuriEdits.lrplugin"
+exit 0

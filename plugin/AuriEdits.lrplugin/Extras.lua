@@ -19,6 +19,7 @@ local LrPathUtils = import 'LrPathUtils'
 local Comum = require 'Comum'
 local Config = require 'Config'
 local plural = Comum.plural
+local T = require('Idioma').T
 
 local Extras = {}
 
@@ -53,7 +54,7 @@ local function dataLocal(s)
   local ok, t = pcall(LrDate.timeFromComponents, tonumber(y), tonumber(mo), tonumber(d),
     tonumber(h), tonumber(mi), tonumber(se), 'utc')
   if not ok or not t then return tostring(s) end
-  return LrDate.timeToUserFormat(t, '%d/%m %H:%M')
+  return LrDate.timeToUserFormat(t, T '%d/%m %H:%M')
 end
 
 local function texto(f, t, cor)
@@ -63,7 +64,7 @@ end
 -- A configuração do motor, ou nil depois de avisar o erro.
 local function lerConfig(catalog)
   local cfg, erro = Config.ler(catalog:getPath())
-  if not cfg then LrDialogs.message('Não consegui ler as câmeras e o histórico', tostring(erro), 'critical') end
+  if not cfg then LrDialogs.message(T 'Não consegui ler as câmeras e o histórico', tostring(erro), 'critical') end
   return cfg
 end
 
@@ -85,7 +86,7 @@ local function mostrarCameras(cfg, fora, escolhida)
       local copia = {}
       for k, v in pairs(adj) do copia[k] = v end
       original[c.model] = { enabled = c.enabled ~= false, notes = c.notes or '', adj = copia }
-      itensCam[#itensCam + 1] = { title = Config.nomeCurto(c.model) .. (c.isReference and '  (referência)' or ''), value = c.model }
+      itensCam[#itensCam + 1] = { title = Config.nomeCurto(c.model) .. (c.isReference and T '  (referência)' or ''), value = c.model }
     end
 
     local function carregarCamera(props, modelo)
@@ -99,9 +100,9 @@ local function mostrarCameras(cfg, fora, escolhida)
       local hist = c.history or {}
       props.camTemVersao = #hist > 0 and not props.camRef
       if props.camRef then
-        props.camInfo = 'Câmera de referência: as outras são calibradas para ficar com a cor desta. Ela nunca recebe correção.'
+        props.camInfo = T 'Câmera de referência: as outras são calibradas para ficar com a cor desta. Ela nunca recebe correção.'
       else
-        props.camInfo = ((c.updated and c.updated ~= '') and ('Atualizada em ' .. c.updated) or 'Sem data') ..
+        props.camInfo = ((c.updated and c.updated ~= '') and T('Atualizada em %s', c.updated) or T 'Sem data') ..
           (#hist > 0 and (' · ' .. plural(#hist, 'versão anterior guardada', 'versões anteriores guardadas')) or '')
       end
     end
@@ -124,10 +125,10 @@ local function mostrarCameras(cfg, fora, escolhida)
       end)
     end
 
-    local linhasPainel = { title = 'Painel Calibração', width = LARG, spacing = f:control_spacing() }
+    local linhasPainel = { title = T 'Painel Calibração', width = LARG, spacing = f:control_spacing() }
     for _, k in ipairs(PAINEL) do
       linhasPainel[#linhasPainel + 1] = f:row {
-        f:static_text { title = k.nome, width = 170 },
+        f:static_text { title = T(k.nome), width = 170 },
         f:slider { value = bind('adj_' .. k.key), min = -50, max = 50, integral = true, width = 360,
           enabled = bind 'camEditavel' },
         f:edit_field { value = bind('adj_' .. k.key), min = -100, max = 100, precision = 0, width = 60,
@@ -139,44 +140,44 @@ local function mostrarCameras(cfg, fora, escolhida)
       spacing = f:control_spacing(),
       bind_to_object = p,
       width = LARG,
-      texto(f, 'Cada câmera recebe estes valores do painel Calibração em todas as fotos, inclusive nas fotos-guia. Temperatura e tint não mudam aqui: entre câmeras, o balanço de branco segue o As Shot de cada uma.'),
+      texto(f, T 'Cada câmera recebe estes valores do painel Calibração em todas as fotos, inclusive nas fotos-guia. Temperatura e tint não mudam aqui: entre câmeras, o balanço de branco segue o As Shot de cada uma.'),
     }
     if #fora > 0 then
       local curtos = {}
       for _, m in ipairs(fora) do curtos[#curtos + 1] = Config.nomeCurto(m) end
       corpo[#corpo + 1] = f:row {
-        f:static_text { title = 'Neste projeto, sem calibração: ' .. table.concat(curtos, ', ') .. '.', text_color = LARANJA, width = LARG - 130 },
-        f:push_button { title = 'Adicionar', width = 110, action = function(b) LrDialogs.stopModalWithResult(b, 'adicionar') end },
+        f:static_text { title = T 'Neste projeto, sem calibração: ' .. table.concat(curtos, ', ') .. '.', text_color = LARANJA, width = LARG - 130 },
+        f:push_button { title = T 'Adicionar', width = 110, action = function(b) LrDialogs.stopModalWithResult(b, 'adicionar') end },
       }
     end
     if #cameras == 0 then
-      corpo[#corpo + 1] = texto(f, 'Nenhuma câmera cadastrada.')
+      corpo[#corpo + 1] = texto(f, T 'Nenhuma câmera cadastrada.')
     else
       for _, v in ipairs {
         f:row {
-          f:static_text { title = 'Câmera:', width = 60 },
+          f:static_text { title = T 'Câmera:', width = 60 },
           f:popup_menu { items = itensCam, value = bind 'cam', width = 240 },
           f:spacer { width = 20 },
-          f:checkbox { title = 'Usar a calibração desta câmera', value = bind 'camOn', enabled = bind 'camEditavel', width = 300 },
+          f:checkbox { title = T 'Usar a calibração desta câmera', value = bind 'camOn', enabled = bind 'camEditavel', width = 300 },
         },
         f:static_text { title = bind 'camInfo', text_color = CINZA, width = LARG, height_in_lines = 1 },
         f:group_box(linhasPainel),
         f:row {
-          f:static_text { title = 'Notas:', width = 60 },
+          f:static_text { title = T 'Notas:', width = 60 },
           f:edit_field { value = bind 'camNotas', width = LARG - 80, enabled = bind 'camEditavel' },
         },
         f:row {
-          f:push_button { title = 'Zerar esta câmera', width = 200, enabled = bind 'camEditavel',
+          f:push_button { title = T 'Zerar esta câmera', width = 200, enabled = bind 'camEditavel',
             action = function() for _, k in ipairs(PAINEL) do p['adj_' .. k.key] = 0 end end },
-          f:push_button { title = 'Voltar à versão anterior', width = 220, enabled = bind 'camTemVersao',
+          f:push_button { title = T 'Voltar à versão anterior', width = 220, enabled = bind 'camTemVersao',
             action = function(b) LrDialogs.stopModalWithResult(b, 'restaurar') end },
         },
-        texto(f, 'As mudanças valem a partir do próximo Propagar. Cada mudança guarda a versão anterior, para voltar atrás.'),
+        texto(f, T 'As mudanças valem a partir do próximo Propagar. Cada mudança guarda a versão anterior, para voltar atrás.'),
       } do corpo[#corpo + 1] = v end
     end
 
     local acao = LrDialogs.presentModalDialog {
-      title = 'Cores das câmeras', contents = f:column(corpo), actionVerb = 'Salvar', cancelVerb = 'Cancelar',
+      title = T 'Cores das câmeras', contents = f:column(corpo), actionVerb = T 'Salvar', cancelVerb = T 'Cancelar',
     }
     if acao == 'cancel' then return acao end
 
@@ -213,7 +214,7 @@ function Extras.cameras(catalog, modelos)
     local acao, mudancas, cam = mostrarCameras(cfg, Config.foraDaBiblioteca(cfg, modelos), escolhida)
     if mudancas then
       local nova, erro = Config.gravar(mudancas, catalog:getPath())
-      if not nova then LrDialogs.message('Não consegui salvar as mudanças', tostring(erro), 'critical'); return end
+      if not nova then LrDialogs.message(T 'Não consegui salvar as mudanças', tostring(erro), 'critical'); return end
       cfg = nova
     end
     -- Adicionar e Voltar à versão anterior reabrem a caixa com os valores novos.
@@ -227,7 +228,7 @@ function Extras.historico(catalog)
   if not cfg then return end
   local hist = cfg.history or {}
   if #hist == 0 then
-    LrDialogs.message('Histórico', 'Nenhuma propagação ainda.', 'info')
+    LrDialogs.message(T 'Histórico', T 'Nenhuma propagação ainda.', 'info')
     return
   end
   local f = LrView.osFactory()
@@ -238,7 +239,7 @@ function Extras.historico(catalog)
     return f:static_text { title = t, width = COLS[i][2], font = negrito and '<system/bold>' or nil, truncation = 'middle' }
   end
   local cab = { spacing = 6 }
-  for i, c in ipairs(COLS) do cab[#cab + 1] = celula(c[1], i, true) end
+  for i, c in ipairs(COLS) do cab[#cab + 1] = celula(T(c[1]), i, true) end
   local linhas = { spacing = f:label_spacing(), f:row(cab) }
   for _, h in ipairs(hist) do
     local st = h.stats or {}
@@ -249,16 +250,16 @@ function Extras.historico(catalog)
       celula(cat, 2),
       celula(tostring(st.targets or 0), 3),
       celula(string.format('%d · %d · %d', st.alta or 0, st.media or 0, st.baixa or 0), 4),
-      celula(string.format('%d de %d', st.anchorsUsed or 0, st.anchors or 0), 5),
+      celula(T('%d de %d', st.anchorsUsed or 0, st.anchors or 0), 5),
       celula(tostring(st.otherCamera or 0), 6),
     }
   end
   LrDialogs.presentModalDialog {
-    title = 'Histórico', cancelVerb = '< exclude >', actionVerb = 'Fechar',
+    title = T 'Histórico', cancelVerb = '< exclude >', actionVerb = T 'Fechar',
     contents = f:column {
       spacing = f:control_spacing(),
       width = LARG,
-      texto(f, 'As últimas propagações, da mais recente para a mais antiga. “Outra câmera” = fotos que usaram foto-guia de outra câmera.'),
+      texto(f, T 'As últimas propagações, da mais recente para a mais antiga. “Outra câmera” = fotos que usaram foto-guia de outra câmera.'),
       f:scrolled_view { width = LARG, height = 380, horizontal_scroller = false, f:column(linhas) },
     },
   }
@@ -273,15 +274,11 @@ function Extras.limparCache(catalog)
     ids[#ids + 1] = c.id
   end
   if total == 0 then
-    LrDialogs.message('Limpar cache', 'O cache já está vazio.', 'info')
+    LrDialogs.message(T 'Limpar cache', T 'O cache já está vazio.', 'info')
     return
   end
-  local msg = 'Vão para o Lixo (' .. Config.tamanho(total) .. '): medidas das fotos, registros das rodadas, ' ..
-    'As Shot guardado, histórico e arquivos temporários.\n\nFicam: a calibração das câmeras, os ajustes do motor ' ..
-    'e as medidas das fotos-guia azuis deste projeto.\n\n' ..
-    '⚠ Para preparar de novo, as outras fotos precisam estar sem edição (Revelação > Configurações > Redefinir). ' ..
-    'Outros projetos em andamento também precisam disso. No próximo Propagar, toda foto já editada conta como corrigida à mão: para refazer, desmarque “Não mexer nas que corrigi à mão”.'
-  if LrDialogs.confirm('Limpar o cache do Auri Edits?', msg, 'Limpar cache', 'Cancelar') ~= 'ok' then return end
+  local msg = T('Vão para o Lixo (%s): medidas das fotos, registros das rodadas, As Shot guardado, histórico e arquivos temporários.\n\nFicam: a calibração das câmeras, os ajustes do motor e as medidas das fotos-guia azuis deste projeto.\n\n⚠ Para preparar de novo, as outras fotos precisam estar sem edição (Revelação > Configurações > Redefinir). Outros projetos em andamento também precisam disso. No próximo Propagar, toda foto já editada conta como corrigida à mão: para refazer, desmarque “Não mexer nas que corrigi à mão”.', Config.tamanho(total))
+  if LrDialogs.confirm(T 'Limpar o cache do Auri Edits?', msg, T 'Limpar cache', T 'Cancelar') ~= 'ok' then return end
   -- As medidas das fotos-guia azuis ficam: foto já editada não pode ser medida de novo.
   local manter = {}
   for _, item in ipairs((Comum.coletar(catalog, (Comum.fotosDoProjeto(catalog))))) do
@@ -289,9 +286,9 @@ function Extras.limparCache(catalog)
   end
   local ok, erro = true, nil
   if #ids > 0 then ok, erro = Config.gravar({ clearCache = ids, keepPaths = manter }, catalog:getPath()) end
-  if not ok then LrDialogs.message('Não consegui limpar o cache', tostring(erro), 'critical'); return end
+  if not ok then LrDialogs.message(T 'Não consegui limpar o cache', tostring(erro), 'critical'); return end
   Config.limparTemporarios()
-  LrDialogs.message('Cache limpo', Config.tamanho(total) .. ' foram para o Lixo.', 'info')
+  LrDialogs.message(T 'Cache limpo', T('%s foram para o Lixo.', Config.tamanho(total)), 'info')
 end
 
 return Extras

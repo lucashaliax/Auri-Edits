@@ -7,6 +7,7 @@ local LrDialogs = import 'LrDialogs'
 local LrApplicationView = import 'LrApplicationView'
 
 local Comum = require 'Comum'
+local T = require('Idioma').T
 
 local Cenas = {}
 
@@ -45,7 +46,7 @@ function Cenas.mudarInicios(catalog, fotos, por)
     local col = catalog:createCollection(Comum.COLECAO_INICIOS, nil, true)
     if por then col:addPhotos(fotos) else col:removePhotos(fotos) end
   end)
-  if not ok then error('Não consegui mudar a coleção “' .. Comum.COLECAO_INICIOS .. '”: ' .. erro, 0) end
+  if not ok then error(T('Não consegui mudar a coleção “%s”: %s', Comum.COLECAO_INICIOS, erro), 0) end
 end
 
 -- Primeira análise do projeto: põe na coleção "Início de cena" a primeira foto de cada cena achada pelo motor.
@@ -66,12 +67,12 @@ end
 function Cenas.calcular(catalog, fotos, sensibilidade, progresso)
   -- ajustes só das âncoras: para avisar de curva herdada de outra âncora
   local lista, porId, n = Comum.coletar(catalog, fotos, { ajustes = true }, progresso)
-  if #lista == 0 then return nil, 'Nenhuma foto encontrada.' end
+  if #lista == 0 then return nil, T 'Nenhuma foto encontrada.' end
   local job = { version = 1, catalog = catalog:getPath(), photos = lista, sceneStarts = Cenas.inicios(catalog),
     options = { sceneSensitivity = sensibilidade or 3 } }
   local pasta = Comum.pastaTemporaria('auri-edits-cenas')
   local res, erro = Comum.rodarMotor('scenes', job, pasta)
-  if not res then return nil, 'O motor não respondeu: ' .. tostring(erro) end
+  if not res then return nil, T 'O motor não respondeu: ' .. tostring(erro) end
   return res, porId, n
 end
 
@@ -110,7 +111,7 @@ function Cenas.abrir(catalog, nome, modulo)
     catalog:setSelectedPhotos(primeira, {})
     LrApplicationView.switchToModule(modulo)
   end)
-  if not ok then LrDialogs.message('Auri Edits', 'Abra a coleção “' .. nome .. '” no painel Coleções.', 'info') end
+  if not ok then LrDialogs.message('Auri Edits', T('Abra a coleção “%s” no painel Coleções.', nome), 'info') end
   return #fotos
 end
 
